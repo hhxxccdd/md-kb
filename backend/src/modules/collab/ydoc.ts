@@ -4,56 +4,47 @@ import prisma from "../../utils/prisma";
 const docs = new Map<number, Promise<Y.Doc>>();
 
 async function loadServerYDoc(docId: number) {
-  const document = await prisma.document.findUniqueOrThrow({
-    where: { id: docId },
-    select: {
-      content: true,
-      collaboration_state: { select: { state: true } },
-    },
-  });
-
-  const doc = new Y.Doc();
-  try {
-    const markdown = doc.getText("markdown");
+  while (true) {
+    const document = await prisma.document.findUniqueOrThrow({
+      where: { id: docId },
+      select: { content: true, yjs_state: true, version: true, updated_at: true },
+    });
     const content = document.content ?? "";
-    const snapshot = document.collaboration_state?.state;
+    const snapshot = document.yjs_state;
+    const doc = new Y.Doc();
 
-    if (!snapshot) {
-      markdown.insert(0, content);
-      const initialState = Buffer.from(Y.encodeStateAsUpdate(doc));
-      const saved = await prisma.documentCollaborationState.upsert({
-        where: { document_id: docId },
-        create: { document_id: docId, state: initialState },
-        update: {},
-      });
+    try {
+      const markdown = doc.getText("markdown");
+      if (snapshot) {
+        Y.applyUpdate(doc, snapshot);
+        if (markdown.toString() === content) return doc;
+      }
 
-      if (saved.state.equals(initialState)) return doc;
-
-      // Another initializer saved the baseline first. Use its history.
-      doc.destroy();
-      const restored = new Y.Doc();
-      Y.applyUpdate(restored, saved.state);
-      return restored;
-    }
-
-    Y.applyUpdate(doc, snapshot);
-
-    // The REST API can write Markdown, for example while saving a new draft.
-    if (markdown.toString() !== content) {
+      // Initialize the snapshot or bring it up to date with a REST save.
       doc.transact(() => {
         markdown.delete(0, markdown.length);
         markdown.insert(0, content);
       });
-      await prisma.documentCollaborationState.update({
-        where: { document_id: docId },
-        data: { state: Buffer.from(Y.encodeStateAsUpdate(doc)) },
-      });
-    }
 
-    return doc;
-  } catch (error) {
+      // Re-read when another initializer or save changed the row in the meantime.
+      const saved = await prisma.document.updateMany({
+        where: {
+          id: docId,
+          yjs_state: snapshot,
+          version: document.version,
+          updated_at: document.updated_at,
+        },
+        data: {
+          yjs_state: Buffer.from(Y.encodeStateAsUpdate(doc)),
+          updated_at: document.updated_at,
+        },
+      });
+      if (saved.count === 1) return doc;
+    } catch (error) {
+      doc.destroy();
+      throw error;
+    }
     doc.destroy();
-    throw error;
   }
 }
 

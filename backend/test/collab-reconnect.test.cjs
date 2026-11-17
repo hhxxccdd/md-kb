@@ -49,6 +49,7 @@ test("断线后双向补同步，后端重启后恢复同一份 Yjs 历史", { t
   const { JWT_CONFIG, redis } = require("../src/modules/user/config");
   redis.disconnect();
   const { flushAllSaves } = require("../src/modules/collab/persistence");
+  const documentService = require("../src/modules/doc/service");
   const { effectScope } = frontendRequire("vue");
   const { EditorState } = frontendRequire("@codemirror/state");
   const { ySyncFacet } = frontendRequire("y-codemirror.next");
@@ -110,7 +111,6 @@ test("断线后双向补同步，后端重启后恢复同一份 Yjs 历史", { t
 
     try {
       if (document) {
-        await prisma.documentCollaborationState.deleteMany({ where: { document_id: document.id } });
         await prisma.documentCollaborator.deleteMany({ where: { document_id: document.id } });
         await prisma.document.delete({ where: { id: document.id } });
       }
@@ -133,13 +133,14 @@ test("断线后双向补同步，后端重启后恢复同一份 Yjs 历史", { t
     });
     users.push(user);
   }
-  document = await prisma.document.create({
-    data: {
-      title: "协同测试",
-      content: "原文\n要删除的行\n",
-      owner_user_id: users[0].id,
-      collaborators: { create: users.map((user) => ({ user_id: user.id })) },
-    },
+  document = await documentService.createDocument({
+    title: "协同测试",
+    content: "原文\n要删除的行\n",
+    userId: users[0].id,
+  });
+  assert.equal(Object.hasOwn(document, "yjs_state"), false);
+  await prisma.documentCollaborator.create({
+    data: { document_id: document.id, user_id: users[1].id },
   });
   const [tokenA, tokenB] = users.map((user) =>
     jwt.sign({ userId: user.id, type: "access" }, JWT_CONFIG.secret),
@@ -220,8 +221,12 @@ test("断线后双向补同步，后端重启后恢复同一份 Yjs 历史", { t
   await t.test("服务重启后，数据库快照保留 Yjs 历史并继续补传", async () => {
     await flushAllSaves();
     const before = a.text.toString();
-    assert.equal((await prisma.document.findUniqueOrThrow({ where: { id: document.id } })).content, before);
-    assert.ok(await prisma.documentCollaborationState.findUnique({ where: { document_id: document.id } }));
+    const stored = await prisma.document.findUniqueOrThrow({
+      where: { id: document.id },
+      select: { content: true, yjs_state: true },
+    });
+    assert.equal(stored.content, before);
+    assert.ok(stored.yjs_state?.length);
     b.collab.dispose();
 
     await stopServer();
@@ -266,5 +271,42 @@ test("断线后双向补同步，后端重启后恢复同一份 Yjs 历史", { t
     a.collab.dispose();
     await delay(1300);
     assert.equal(joinAttempts, previousAttempts);
+  });
+
+  await t.test("文档接口保留原有字段，REST 修改后能够恢复快照", async () => {
+    await stopServer();
+    const title = "REST-" + suffix;
+    const content = a.text.toString() + "REST edit\n";
+    const updated = await documentService.updateDocument({
+      id: document.id,
+      userId: users[0].id,
+      title,
+      content,
+    });
+    const detail = await documentService.getDocumentById(document.id, users[1].id);
+    const [privateDoc] = await documentService.getPrivateDocumentsByUserId(users[0].id);
+    const [found] = await documentService.searchDocument(users[0].id, title);
+    await documentService.shareDocument(document.id, users[0].id);
+    const [shared] = await documentService.getSharedDocumentsByUserId(users[1].id);
+
+    for (const response of [updated, detail, privateDoc, found, shared]) {
+      assert.equal(response?.id, document.id);
+      assert.equal(response.content, content);
+      assert.equal(Object.hasOwn(response, "yjs_state"), false);
+    }
+    assert.equal(shared.owner.id, users[0].id);
+
+    await startServer();
+    const reopened = openDocument(tokenA);
+    await until(() => reopened.collab.phase.value === "online", "REST 更新后恢复协同");
+    assert.equal(reopened.text.toString(), content);
+    const restored = await prisma.document.findUniqueOrThrow({
+      where: { id: document.id },
+      select: { yjs_state: true },
+    });
+    const snapshot = new Y.Doc();
+    Y.applyUpdate(snapshot, restored.yjs_state);
+    assert.equal(snapshot.getText("markdown").toString(), content);
+    snapshot.destroy();
   });
 });

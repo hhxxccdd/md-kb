@@ -38,7 +38,6 @@ model User {
   edited_documents Document[]             @relation("DocumentLastEditor") // 该用户最后编辑过的文档
   collaborations   DocumentCollaborator[]                                  // 该用户参与协作的文档关系
   sent_invites     DocumentInvite[]       @relation("InviteSender")        // 该用户发出的文档邀请
-  chat_sessions    ChatSession[]                                           // 该用户的 AI 文档问答会话
 }
 
 // 文档表
@@ -47,6 +46,7 @@ model Document {
   id             Int      @id @default(autoincrement()) // 文档 ID，主键
   title          String                                  // 文档标题
   content        String?  @db.LongText                   // 文档 Markdown 正文，存当前最新版本
+  yjs_state      Bytes?   @db.LongBlob                   // Yjs 协同快照，首次进入协同时初始化
   owner_user_id  Int                                     // 文档创建者/拥有者用户 ID
   version        Int      @default(1)                    // 文档版本号，每次成功同步后递增
   last_edited_by Int?                                    // 最后编辑该文档的用户 ID
@@ -59,18 +59,9 @@ model Document {
   last_editor   User?                  @relation("DocumentLastEditor", fields: [last_edited_by], references: [id]) // 最后编辑者
   collaborators DocumentCollaborator[] // 文档协作者列表
   invites       DocumentInvite[]       // 文档邀请记录
-  revisions     DocumentRevision[]     // 文档历史版本
-  collaboration_state DocumentCollaborationState?
-  chat_sessions ChatSession[]          // 和该文档关联的 AI 问答会话
 
   @@index([owner_user_id, updated_at])  // 加速查询某个用户创建的文档
   @@index([is_deleted, updated_at])     // 加速查询未删除文档列表
-}
-
-model DocumentCollaborationState {
-  document_id Int      @id
-  state       Bytes    @db.LongBlob
-  document    Document @relation(fields: [document_id], references: [id])
 }
 
 // 文档协作者表
@@ -108,52 +99,4 @@ model DocumentInvite {
 
   @@index([document_id, status]) // 加速查询某篇文档下的邀请
   @@index([invitee_user_id])     // 加速查询某个用户收到的邀请
-}
-
-// 文档历史版本表
-// 作用：保存每次成功同步后的历史版本，方便回滚、查看历史、排查覆盖问题
-// 说明：你现在是整篇 Markdown 每 1 到 2 秒自动同步，所以这里保存的是每次同步后的完整内容
-model DocumentRevision {
-  id          Int      @id @default(autoincrement()) // 历史版本 ID，主键
-  document_id Int                                     // 文档 ID
-  version     Int                                     // 对应的文档版本号
-  content     String   @db.LongText                   // 该版本的完整 Markdown 内容
-  created_by  Int                                     // 创建该版本的用户 ID
-  created_at  DateTime @default(now())                // 版本创建时间
-
-  document Document @relation(fields: [document_id], references: [id]) // 关联文档
-
-  @@unique([document_id, version]) // 同一篇文档的版本号不能重复
-  @@index([document_id, created_at]) // 加速查询某篇文档的历史版本
-}
-
-// AI 聊天会话表
-// 作用：记录某个用户针对某篇文档的一次 AI 问答会话
-model ChatSession {
-  id           Int      @id @default(autoincrement()) // 会话 ID，主键
-  session_uuid String   @unique                       // 会话 UUID，对外使用
-  user_id      Int                                    // 用户 ID
-  doc_id       Int                                    // 文档 ID
-  created_at   DateTime @default(now())               // 会话创建时间
-
-  user     User          @relation(fields: [user_id], references: [id]) // 关联用户
-  document Document      @relation(fields: [doc_id], references: [id])  // 关联文档
-  messages ChatMessage[]                                                // 会话下的消息列表
-
-  @@unique([user_id, doc_id]) // 一个用户对一篇文档只保留一个会话
-  @@index([doc_id])           // 加速查询某篇文档的会话
-}
-
-// AI 聊天消息表
-// 作用：记录 AI 问答中的单条消息
-model ChatMessage {
-  id         Int      @id @default(autoincrement()) // 消息 ID，主键
-  session_id String                                 // 会话 UUID，对应 ChatSession.session_uuid
-  role       String                                 // 消息角色，例如 user / assistant
-  content    String   @db.Text                      // 消息内容
-  created_at DateTime @default(now())               // 消息创建时间
-
-  session ChatSession @relation(fields: [session_id], references: [session_uuid]) // 关联会话
-
-  @@index([session_id, created_at]) // 加速按会话查询消息历史
 }

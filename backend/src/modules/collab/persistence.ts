@@ -46,17 +46,15 @@ export async function flushSave(docId: number): Promise<void> {
 
   const { doc, userId, onSaved } = pending;
   const content = doc.getText("markdown").toString();
-  const state = Buffer.from(Y.encodeStateAsUpdate(doc));
   const saving = prisma.document.update({
     where: { id: docId },
+    select: { id: true },
     data: {
       title: parseTitleFromMarkdown(content),
       content,
       last_edited_by: userId,
       version: { increment: 1 },
-      collaboration_state: {
-        upsert: { create: { state }, update: { state } },
-      },
+      yjs_state: Buffer.from(Y.encodeStateAsUpdate(doc)),
     },
   }).then(() => {
     if (!pendingSaves.has(docId)) onSaved();

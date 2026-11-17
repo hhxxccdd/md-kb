@@ -1,6 +1,20 @@
+import type { Prisma } from "@prisma/client";
 import prisma from "../../utils/prisma";
 import { throwBusinessError } from "../../utils/throwError";
 import crypto from "crypto";
+
+const documentFields = {
+  id: true,
+  title: true,
+  content: true,
+  owner_user_id: true,
+  version: true,
+  last_edited_by: true,
+  is_deleted: true,
+  is_shared: true,
+  created_at: true,
+  updated_at: true,
+} satisfies Prisma.DocumentSelect;
 
 type CreateDocumentParams = {
   userId: number;
@@ -22,6 +36,7 @@ export const createDocument = async ({
 }: CreateDocumentParams) => {
   return prisma.$transaction(async (tx) => {
     const doc = await tx.document.create({
+      select: documentFields,
       data: {
         title,
         content,
@@ -46,6 +61,7 @@ export const createDocument = async ({
 
 export const getPrivateDocumentsByUserId = async (userId: number) => {
   return prisma.document.findMany({
+    select: documentFields,
     where: {
       owner_user_id: userId,
       is_shared: false,
@@ -71,7 +87,8 @@ export const getSharedDocumentsByUserId = async (userId: number) => {
     orderBy: {
       updated_at: "desc",
     },
-    include: {
+    select: {
+      ...documentFields,
       owner: {
         select: {
           id: true,
@@ -85,6 +102,7 @@ export const getSharedDocumentsByUserId = async (userId: number) => {
 
 export const getDocumentById = async (id: number, userId: number) => {
   const doc = await prisma.document.findFirst({
+    select: documentFields,
     where: {
       id,
       is_deleted: false,
@@ -118,6 +136,7 @@ export const updateDocument = async ({
   if (!canEdit) throwBusinessError("无权编辑文档", 403);
 
   return prisma.document.update({
+    select: documentFields,
     where: { id },
     data: {
       title,
@@ -166,6 +185,7 @@ export const shareDocument = async (id: number, userId: number) => {
 
 export const searchDocument = async (userId: number, keyWord: string) => {
   return prisma.document.findMany({
+    select: documentFields,
     where: {
       is_deleted: false,
       title: {
@@ -198,6 +218,7 @@ export const createDocumentInvite = async (
   inviterUserId: number,
 ) => {
   const doc = await prisma.document.findFirst({
+    select: { id: true },
     where: {
       id: docId,
       owner_user_id: inviterUserId,
@@ -339,6 +360,7 @@ export const acceptDocumentInvite = async (token: string, userId: number) => {
 
     // 2. 文档已经有其他协作者，将其标记为协作文档
     await tx.document.update({
+      select: { id: true },
       where: {
         id: invite.document_id,
       },

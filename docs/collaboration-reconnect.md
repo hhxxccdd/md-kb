@@ -30,7 +30,7 @@
 
 ## 服务端怎么保存
 
-原数据库仍以 Markdown 提供文档列表和详情。新增 DocumentCollaborationState 表，每篇文档额外保存一份 Yjs 二进制快照。快照保留 Yjs 的操作记录，服务端重启后会用 Y.applyUpdate 恢复它。同一份 Markdown 如果重新插入到空的 Y.Doc，则会得到不同的操作记录，与旧客户端合并时可能重复显示正文。
+文档的 Markdown 正文和 Yjs 二进制快照分别保存在 `Document.content` 和 `Document.yjs_state`。普通文档接口通过 `select` 读取原有字段，协同服务加载时读取快照。快照保留 Yjs 的操作记录，服务端重启后会用 Y.applyUpdate 恢复它。同一份 Markdown 如果重新插入到空的 Y.Doc，则会得到不同的操作记录，与旧客户端合并时可能重复显示正文。
 
 老文档首次进入协同编辑时，从现有 Markdown 初始化一次并存下该快照。后续的协同保存沿用现有的 2 秒防抖，按文档串行写入，正文和快照在同一次数据库更新中保存。最后一位协作者离开或服务正常关闭时，仍会主动处理待写入的更新。
 
@@ -38,7 +38,9 @@
 
 ## 如何部署
 
-在 backend 目录配置好 DATABASE_URL 后，先执行数据库迁移，再生成 Prisma Client 和构建服务端。数据库升级后先部署后端，再部署新版前端。
+从独立快照表升级时，先正常停止旧后端并备份数据库。迁移会把已有快照按文档 ID 原样复制到 `Document.yjs_state`，然后删除旧快照表，以及已下线的问答表 `ChatSession`、`ChatMessage` 和未使用的版本表 `DocumentRevision`。
+
+在 backend 目录配置好 DATABASE_URL 后，执行数据库迁移，再生成 Prisma Client 和构建服务端，然后启动新版后端。前端可继续使用原来的接口。
 
 ```powershell
 npm ci
