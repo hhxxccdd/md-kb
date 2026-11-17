@@ -1,55 +1,70 @@
 import * as Y from "yjs";
 import prisma from "../../utils/prisma";
 
-const docs = new Map<number, Y.Doc>();
+const docs = new Map<number, Promise<Y.Doc>>();
 
-export const getServerYDoc = async (docId: number) => {
-  const existing = docs.get(docId);
-
-  if (existing) {
-    return existing;
-  }
-
-  const ydoc = new Y.Doc();
-  const ytext = ydoc.getText("markdown");
-
-  const document = await prisma.document.findUnique({
-    where: {
-      id: docId,
-    },
+async function loadServerYDoc(docId: number) {
+  const document = await prisma.document.findUniqueOrThrow({
+    where: { id: docId },
     select: {
       content: true,
+      collaboration_state: { select: { state: true } },
     },
   });
 
-  ydoc.transact(() => {
-    ytext.insert(0, document?.content || "");
-  });
+  const doc = new Y.Doc();
+  try {
+    const markdown = doc.getText("markdown");
+    const content = document.content ?? "";
+    const snapshot = document.collaboration_state?.state;
 
-  docs.set(docId, ydoc);
+    if (!snapshot) {
+      markdown.insert(0, content);
+      const initialState = Buffer.from(Y.encodeStateAsUpdate(doc));
+      const saved = await prisma.documentCollaborationState.upsert({
+        where: { document_id: docId },
+        create: { document_id: docId, state: initialState },
+        update: {},
+      });
 
-  return ydoc;
-};
+      if (saved.state.equals(initialState)) return doc;
 
-export const applyUpdateToServerDoc = async (
-  docId: number,
-  update: number[],
-) => {
-    const ydoc = await getServerYDoc(docId)
-    Y.applyUpdate(ydoc,new Uint8Array(update))
-    return ydoc
-};
+      // Another initializer saved the baseline first. Use its history.
+      doc.destroy();
+      const restored = new Y.Doc();
+      Y.applyUpdate(restored, saved.state);
+      return restored;
+    }
 
+    Y.applyUpdate(doc, snapshot);
 
-export const encodeServerDocState = async (docId:number) => {
-    const ydoc = await getServerYDoc(docId)
+    // The REST API can write Markdown, for example while saving a new draft.
+    if (markdown.toString() !== content) {
+      doc.transact(() => {
+        markdown.delete(0, markdown.length);
+        markdown.insert(0, content);
+      });
+      await prisma.documentCollaborationState.update({
+        where: { document_id: docId },
+        data: { state: Buffer.from(Y.encodeStateAsUpdate(doc)) },
+      });
+    }
 
-    return Array.from(Y.encodeStateAsUpdate(ydoc))
+    return doc;
+  } catch (error) {
+    doc.destroy();
+    throw error;
+  }
 }
 
-export const getServerDocContent = async (docId:number) => {
-    const ydoc = await getServerYDoc(docId)
-    const ytext = ydoc.getText("markdown")
+export function getServerYDoc(docId: number) {
+  const existing = docs.get(docId);
+  if (existing) return existing;
 
-    return ytext.toString()
+  const loading = loadServerYDoc(docId).catch((error) => {
+    docs.delete(docId);
+    throw error;
+  });
+  docs.set(docId, loading);
+  return loading;
 }

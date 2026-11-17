@@ -1,170 +1,158 @@
 import { ref } from "vue";
-import type { CollabMessage, OnlineUser } from "../types/collaboration";
+import type {
+  CollabMessage,
+  CollaborationPhase,
+  OnlineUser,
+} from "../types/collaboration";
 
 type UseCollabSocketOptions = {
   docId: string | number;
-  onYUpdate?: (update: number[], userId?: number) => void;
-  onSaved?: (message: {type:'saved',docId:number,updatedAt:string}) => void;
-  onRecoonect?:() => void
+  getStateVector: () => number[];
+  onSync: (update: number[], serverVector: number[]) => number[];
+  onYUpdate: (update: number[]) => void;
+  onSaved: () => void;
 };
 
+const SYNC_TIMEOUT_MS = 10_000;
+
 export const UseCollabSocket = (options: UseCollabSocketOptions) => {
-  const connected = ref(false);
-  const connecting = ref(false);
+  const phase = ref<CollaborationPhase>("offline");
   const error = ref("");
   const onlineUsers = ref<OnlineUser[]>([]);
-  const ws = ref<WebSocket | null>(null);
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  let reconnectCount = 0
-  let manuallyClosed = false
-  //以前成功的连接过
-  let hasConnectedBefore = false
-  //不是断线连接的重连
-  let reconnecting = false
+  let activeSocket: WebSocket | undefined;
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  let syncTimer: ReturnType<typeof setTimeout> | undefined;
+  let reconnectCount = 0;
 
-  const connect = () => {
+  function clearSyncTimer() {
+    clearTimeout(syncTimer);
+    syncTimer = undefined;
+  }
+
+  function scheduleReconnect() {
+    if (reconnectTimer) return;
+
+    reconnectCount += 1;
+    const delay = Math.min(1000 * reconnectCount, 5000);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined;
+      connect();
+    }, delay);
+  }
+
+  function disconnect(socket: WebSocket) {
+    if (activeSocket !== socket) return;
+    clearSyncTimer();
+    activeSocket = undefined;
+    phase.value = "offline";
+    onlineUsers.value = [];
+  }
+
+  function connect() {
+    if (activeSocket || reconnectTimer) return;
+
     const token = localStorage.getItem("accessToken");
-
-    manuallyClosed = false
-
     if (!token) {
       error.value = "请先登录";
       return;
     }
 
-    connecting.value = true;
+    const params = new URLSearchParams({
+      docId: String(options.docId),
+      token,
+      sync: "delta",
+    });
+    const socket = new WebSocket("ws://localhost:3000/ws/collab?" + params);
+    activeSocket = socket;
+    phase.value = "connecting";
+    error.value = "";
 
-    const wsUrl = `ws://localhost:3000/ws/collab?docId=${options.docId}&token=${encodeURIComponent(token)}`;
+    syncTimer = setTimeout(() => {
+      if (activeSocket !== socket) return;
+      error.value = "协同同步超时";
+      disconnect(socket);
+      socket.close();
+      scheduleReconnect();
+    }, SYNC_TIMEOUT_MS);
 
-    ws.value = new WebSocket(wsUrl);
-
-    ws.value.onopen = () => {
-      ws.value?.send(
-        JSON.stringify({
-          type: "ping",
-        }),
-      );
-    };
-
-    ws.value.onmessage = (event) => {
-      let message: CollabMessage;
+    socket.onmessage = (event) => {
+      if (activeSocket !== socket || socket.readyState !== WebSocket.OPEN) return;
 
       try {
-        message = JSON.parse(event.data);
-      } catch {
-        console.error("协同信息格式错误", event.data);
-        return;
-      }
-
-      if (message.type === "connected") {
-        connected.value = true;
-        connecting.value = false;
-        reconnectCount = 0
-        
-        if(reconnecting){
-           reconnecting = false
-           options.onRecoonect?.()
-           return
+        const message: CollabMessage = JSON.parse(event.data);
+        switch (message.type) {
+          case "connected":
+            phase.value = "syncing";
+            socket.send(JSON.stringify({
+              type: "sync-request",
+              vector: options.getStateVector(),
+            }));
+            break;
+          case "sync-response":
+            if (phase.value !== "syncing") break;
+            socket.send(JSON.stringify({
+              type: "sync-update",
+              update: options.onSync(message.update, message.vector),
+            }));
+            // Later local edits follow the sync update on this same socket.
+            phase.value = "confirming-sync";
+            break;
+          case "sync-ready":
+            if (phase.value !== "confirming-sync") break;
+            clearSyncTimer();
+            reconnectCount = 0;
+            phase.value = "online";
+            break;
+          case "presence":
+            onlineUsers.value = message.users;
+            break;
+          case "y-update":
+            options.onYUpdate(message.update);
+            break;
+          case "saved":
+            if (phase.value === "online") options.onSaved();
+            break;
+          case "error":
+            error.value = message.message;
+            break;
         }
-
-        hasConnectedBefore = true
-
-        console.log("协同连接成功", message);
-      }
-
-      if (message.type === "pong") {
-        console.log("协同服务响应", message.message);
-      }
-
-      if (message.type === "presence") {
-        onlineUsers.value = message.users;
-      }
-
-      if (message.type === "y-update" ) {
-        options.onYUpdate?.(message.update, message.userId);
-        return;
-      }
-
-      if(message.type === "y-sync"){
-         options.onYUpdate?.(message.update)
-         return
-      }
-
-
-      if(message.type  === "saved"){
-         options.onSaved?.(message)
-         return
-      }
-
-      if (message.type === "error") {
-        error.value = message.message;
-        return;
+      } catch {
+        error.value = "协同消息处理失败";
+        socket.close(4000, error.value);
       }
     };
 
-    ws.value.onerror = () => {
-      error.value = "协同连接异常";
+    socket.onerror = () => {
+      if (activeSocket === socket) error.value = "协同连接异常";
     };
 
-    ws.value.onclose = (event) => {
-      connected.value = false;
-      connecting.value = false;
-
-      if (event.reason) {
-        error.value = event.reason;
-      }
-
-      if(!manuallyClosed){
-         reconnecting = hasConnectedBefore
-         scheduleReconnect()
-      }
+    socket.onclose = (event) => {
+      if (activeSocket !== socket) return;
+      disconnect(socket);
+      if (event.reason) error.value = event.reason;
+      if (event.code !== 1008) scheduleReconnect();
     };
-  };
-
-
-
-  const sendYUpdate = (update: number[]) => {
-    if (!ws.value || ws.value.readyState !== WebSocket.OPEN || !connected.value) return;
-
-    ws.value.send(
-      JSON.stringify({
-        type: "y-update",
-        update,
-      }),
-    );
-  };
-
-  const close = () => {
-    manuallyClosed = true
-    if(reconnectTimer){
-      clearTimeout(reconnectTimer)
-      reconnectTimer = null
-    }
-    ws.value?.close();
-    ws.value = null;
-    connected.value = false;
-  };
-
-  const scheduleReconnect = () => {
-     if(reconnectTimer) return
-
-     reconnectCount += 1
-
-     const delay = Math.min(1000 * reconnectCount,5000)
-
-     reconnectTimer = setTimeout(() => {
-       reconnectTimer = null
-       connect()
-     },delay)
   }
 
-  return {
-    connected,
-    connecting,
-    error,
-    onlineUsers,
-    connect,
-    close,
-    sendYUpdate,
-  };
+  function sendYUpdate(update: number[]) {
+    const socket = activeSocket;
+    if (
+      !socket || socket.readyState !== WebSocket.OPEN ||
+      (phase.value !== "online" && phase.value !== "confirming-sync")
+    ) return;
+
+    socket.send(JSON.stringify({ type: "y-update", update }));
+  }
+
+  function close() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
+    if (!activeSocket) return;
+
+    const socket = activeSocket;
+    disconnect(socket);
+    socket.close();
+  }
+
+  return { phase, error, onlineUsers, connect, close, sendYUpdate };
 };

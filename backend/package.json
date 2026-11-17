@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "dev": "ts-node src/app.ts",
+    "test:collab": "node --test -r ts-node/register test/collab-reconnect.test.cjs",
     "build": "tsc",
     "start": "node dist/app.js"
   },

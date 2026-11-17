@@ -1,6 +1,6 @@
 import * as Y from 'yjs'
 import {ref} from 'vue'
-import { Awareness } from 'y-protocols/awareness.js'
+import { Awareness } from 'y-protocols/awareness'
 import { yCollab } from 'y-codemirror.next'
 import type { Extension } from '@codemirror/state'
 

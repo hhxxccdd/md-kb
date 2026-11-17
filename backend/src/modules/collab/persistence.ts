@@ -1,111 +1,78 @@
+import * as Y from "yjs";
 import prisma from "../../utils/prisma";
-import type { PendingSave } from "./type";
 
-const pendingSaves = new Map<number, PendingSave>();
-
-const parseTitleFromMarkdown = (content: string) => {
-  const firstLine = content.split("\n")[0]?.trim();
-
-  if (!firstLine) return "未命名文档";
-
-  if (firstLine.startsWith("# ")) {
-    return firstLine.slice(2).trim() || "未命名文档";
-  }
-
-  return firstLine;
+type PendingSave = {
+  doc: Y.Doc;
+  userId: number;
+  onSaved: () => void;
+  timer: NodeJS.Timeout;
 };
 
-const saveDocumentNow = async (
+const pendingSaves = new Map<number, PendingSave>();
+const activeSaves = new Map<number, Promise<void>>();
+
+function parseTitleFromMarkdown(content: string) {
+  const firstLine = content.split("\n")[0]?.trim();
+  if (!firstLine) return "未命名文档";
+  return firstLine.startsWith("# ")
+    ? firstLine.slice(2).trim() || "未命名文档"
+    : firstLine;
+}
+
+export function scheduleSaveFromYDoc(
   docId: number,
-  content: string,
+  doc: Y.Doc,
   userId: number,
-) => {
-  await prisma.document.update({
-    where: {
-      id: docId,
-    },
+  onSaved: () => void,
+) {
+  const pending = pendingSaves.get(docId);
+  if (pending) clearTimeout(pending.timer);
+
+  const timer = setTimeout(() => void flushSave(docId), 2000);
+  pendingSaves.set(docId, { doc, userId, onSaved, timer });
+}
+
+export async function flushSave(docId: number): Promise<void> {
+  const activeSave = activeSaves.get(docId);
+  if (activeSave) {
+    await activeSave;
+    return flushSave(docId);
+  }
+
+  const pending = pendingSaves.get(docId);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pendingSaves.delete(docId);
+
+  const { doc, userId, onSaved } = pending;
+  const content = doc.getText("markdown").toString();
+  const state = Buffer.from(Y.encodeStateAsUpdate(doc));
+  const saving = prisma.document.update({
+    where: { id: docId },
     data: {
       title: parseTitleFromMarkdown(content),
       content,
       last_edited_by: userId,
-      version: {
-        increment: 1,
+      version: { increment: 1 },
+      collaboration_state: {
+        upsert: { create: { state }, update: { state } },
       },
     },
+  }).then(() => {
+    if (!pendingSaves.has(docId)) onSaved();
+  }).catch((error) => {
+    // A later edit or a final flush can retry. A newer save already contains this update.
+    if (!pendingSaves.has(docId)) pendingSaves.set(docId, pending);
+    console.error("保存协同文档失败", error);
+  }).finally(() => {
+    activeSaves.delete(docId);
   });
-};
 
-export const scheduleSave = (
-  docId: number,
-  content: string,
-  userId: number,
-  onSaved?:() => void
-) => {
-  const oldTask = pendingSaves.get(docId);
-
-  if (oldTask) {
-    clearTimeout(oldTask.timer);
-  }
-
-  const timer = setTimeout(async () => {
-    try {
-      await saveDocumentNow(docId,content,userId)
-
-      pendingSaves.delete(docId);
-
-      onSaved?.()
-    } catch (error) {
-      console.log("保存协同文档失败", error);
-    }
-  }, 2000);
-
-  pendingSaves.set(docId, {
-    content,
-    lastEditeBy: userId,
-    timer,
-  });
-};
-
-export const scheduleSaveFromYDoc = async (
-    docId:number,
-    userId:number,
-    getContent:() => Promise<string> | string,
-    onSaved?:() => void
-) => {
-    const content = await getContent()
-
-    scheduleSave(docId,content,userId,onSaved)
+  activeSaves.set(docId, saving);
+  await saving;
 }
 
-
-
-export const flushSave = async (docId: number) => {
-  const task = pendingSaves.get(docId);
-  if (!task) return;
-
-  clearTimeout(task.timer);
-
-  try {
-    await saveDocumentNow(docId, task.content, task.lastEditeBy);
-    pendingSaves.delete(docId);
-  } catch (error) {
-    console.log("立即保存协同文档失败", error);
-  }
-};
-
-export const flushAllSaves = async () => {
-  const tasks = Array.from(pendingSaves.entries());
-
-  await Promise.all(
-    tasks.map(async ([docId, task]) => {
-      clearTimeout(task.timer);
-
-      try {
-        await saveDocumentNow(docId, task.content, task.lastEditeBy);
-        pendingSaves.delete(docId);
-      } catch (error) {
-        console.log("批量保存协同文档失败",docId,error);
-      }
-    }),
-  );
-};
+export async function flushAllSaves() {
+  const docIds = new Set([...pendingSaves.keys(), ...activeSaves.keys()]);
+  await Promise.all([...docIds].map(flushSave));
+}

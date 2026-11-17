@@ -2,7 +2,7 @@
   <div class="editor">
     <EditorHeader
       :title="title"
-      :status="status"
+      :status="editorStatus"
       :online-users="onlineUsers"
       :can-invite="canInvite"
       :quality-checking="
@@ -168,6 +168,8 @@ const {
 
 const {
   onlineUsers,
+  phase: collaborationPhase,
+  connectionError,
   initialize: initializeDocumentCollaboration,
   dispose: disposeDocumentCollaboration,
 } = useDocumentCollaboration({
@@ -180,9 +182,14 @@ const {
   onConnected: () => {
     documentLifecycle.value = "collaborating";
   },
-  onReconnected: () => {
-    window.location.reload();
-  },
+});
+
+const editorStatus = computed(() => {
+  if (!id.value || collaborationPhase.value === "online") return status.value;
+  if (collaborationPhase.value === "offline") {
+    return connectionError.value || "离线 · 改动暂存在当前页面";
+  }
+  return collaborationPhase.value === "connecting" ? "连接协同服务中…" : "同步文档中…";
 });
 
 const {

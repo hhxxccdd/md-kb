@@ -60,10 +60,17 @@ model Document {
   collaborators DocumentCollaborator[] // 文档协作者列表
   invites       DocumentInvite[]       // 文档邀请记录
   revisions     DocumentRevision[]     // 文档历史版本
+  collaboration_state DocumentCollaborationState?
   chat_sessions ChatSession[]          // 和该文档关联的 AI 问答会话
 
   @@index([owner_user_id, updated_at])  // 加速查询某个用户创建的文档
   @@index([is_deleted, updated_at])     // 加速查询未删除文档列表
+}
+
+model DocumentCollaborationState {
+  document_id Int      @id
+  state       Bytes    @db.LongBlob
+  document    Document @relation(fields: [document_id], references: [id])
 }
 
 // 文档协作者表

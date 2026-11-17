@@ -1,7 +1,8 @@
 import { ref, watch, type WatchStopHandle } from "vue";
 import { StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import type { OnlineUser } from "../types/collaboration";
+import * as Y from "yjs";
+import type { CollaborationPhase, OnlineUser } from "../types/collaboration";
 import { UseCollabSocket } from "./useCollabSocket";
 import { useYjsMarkdown } from "./useYjsMarkdown";
 
@@ -9,32 +10,23 @@ type DocumentCollaborationOptions = {
   onLocalChange: () => void;
   onSaved: () => void;
   onConnected: () => void;
-  onReconnected: () => void;
 };
 
 export const useDocumentCollaboration = (
   options: DocumentCollaborationOptions,
 ) => {
   const onlineUsers = ref<OnlineUser[]>([]);
+  const phase = ref<CollaborationPhase>("offline");
+  const connectionError = ref("");
 
   let collab: ReturnType<typeof UseCollabSocket> | null = null;
   let yjsMarkdown: ReturnType<typeof useYjsMarkdown> | null = null;
-  let stopOnlineUsersWatch: WatchStopHandle | undefined;
-  let stopConnectedWatch: WatchStopHandle | undefined;
+  let stopWatch: WatchStopHandle | undefined;
 
-  const initialize = (documentId: string, view: EditorView) => {
+  function initialize(documentId: string, view: EditorView) {
     if (collab) return;
 
-    collab = UseCollabSocket({
-      docId: documentId,
-      onYUpdate: (update) => {
-        yjsMarkdown?.applyRemoteUpdate(update);
-      },
-      onSaved: options.onSaved,
-      onRecoonect: options.onReconnected,
-    });
-
-    yjsMarkdown = useYjsMarkdown({
+    const markdown = useYjsMarkdown({
       initialContent: "",
       onLocalUpdate: (update) => {
         options.onLocalChange();
@@ -42,56 +34,53 @@ export const useDocumentCollaboration = (
       },
     });
 
-    view.dispatch({
-      effects: StateEffect.appendConfig.of(yjsMarkdown.collabExtension),
+    const socket = UseCollabSocket({
+      docId: documentId,
+      getStateVector: () => Array.from(Y.encodeStateVector(markdown.ydoc)),
+      onSync: (update, serverVector) => {
+        markdown.applyRemoteUpdate(update);
+        return Array.from(Y.encodeStateAsUpdate(
+          markdown.ydoc,
+          Uint8Array.from(serverVector),
+        ));
+      },
+      onYUpdate: markdown.applyRemoteUpdate,
+      onSaved: options.onSaved,
     });
 
-    stopOnlineUsersWatch = watch(
-      collab.onlineUsers,
-      (users) => {
-        onlineUsers.value = users;
-      },
-      { immediate: true },
-    );
+    yjsMarkdown = markdown;
+    collab = socket;
+    view.dispatch({
+      effects: StateEffect.appendConfig.of(markdown.collabExtension),
+    });
 
-    stopConnectedWatch = watch(
-      collab.connected,
-      (isConnected) => {
-        if (isConnected) {
+    stopWatch = watch(
+      [socket.onlineUsers, socket.phase, socket.error],
+      ([users, nextPhase, error], previous) => {
+        onlineUsers.value = users;
+        phase.value = nextPhase;
+        connectionError.value = error;
+        if (nextPhase === "online" && previous?.[1] !== "online") {
           options.onConnected();
         }
       },
       { immediate: true },
     );
 
-    collab.connect()
-  };
-
-  const dispose = () => {
-     
-    stopOnlineUsersWatch?.()
-    stopOnlineUsersWatch = undefined
-
-    stopConnectedWatch?.()
-    stopConnectedWatch = undefined
-
-    collab?.close()
-    collab = null
-
-
-    yjsMarkdown?.destroy()
-    yjsMarkdown = null
-
-    onlineUsers.value = []
-
+    socket.connect();
   }
 
-  return {
-    onlineUsers,
-    initialize,
-    dispose
+  function dispose() {
+    stopWatch?.();
+    stopWatch = undefined;
+    collab?.close();
+    collab = null;
+    yjsMarkdown?.destroy();
+    yjsMarkdown = null;
+    onlineUsers.value = [];
+    phase.value = "offline";
+    connectionError.value = "";
   }
 
-
-
+  return { onlineUsers, phase, connectionError, initialize, dispose };
 };
