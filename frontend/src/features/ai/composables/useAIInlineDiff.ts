@@ -4,6 +4,7 @@ import {
   EditorView,
   WidgetType,
   type DecorationSet,
+  type ViewUpdate,
 } from "@codemirror/view";
 import { onScopeDispose, type Ref } from "vue";
 
@@ -50,7 +51,8 @@ function createDecorations(diff: InlineDiff): DecorationSet {
     decorations.push(
       Decoration.widget({
         widget: new AIAddedTextWidget(diff.replacement),
-        side: 1,
+        // 在选区末尾输入时，预览跟随原选区。
+        side: -1,
         block: true,
       }).range(diff.to),
     );
@@ -69,11 +71,6 @@ const inlineDiffField = StateField.define<DecorationSet>({
       if (effect.is(setInlineDiffEffect)) {
         return effect.value ? createDecorations(effect.value) : Decoration.none;
       }
-    }
-
-    // 文档发生任何改变后，候选稿不再可信。
-    if (transaction.docChanged) {
-      return Decoration.none;
     }
 
     return decorations.map(transaction.changes);
@@ -103,16 +100,13 @@ const inlineDiffTheme = EditorView.baseTheme({
 
 export function useAIInlineDiff(
   editorView: Ref<EditorView | undefined>,
-  onStale: () => void,
+  onDocumentChange: (update: ViewUpdate) => void,
 ) {
   const installedViews = new WeakSet<EditorView>();
-  let hasInlineDiff = false;
 
   function clear() {
-    hasInlineDiff = false;
-
     const view = editorView.value;
-    if (!view) return;
+    if (!view || !view.state.field(inlineDiffField, false)?.size) return;
 
     view.dispatch({
       effects: setInlineDiffEffect.of(undefined),
@@ -124,23 +118,17 @@ export function useAIInlineDiff(
 
     installedViews.add(view);
 
-    const staleListener = EditorView.updateListener.of((update) => {
-      if (!update.docChanged || !hasInlineDiff) return;
-
-      // 不能在 update listener 内直接 dispatch，放到本轮更新结束后。
-      queueMicrotask(() => {
-        if (!hasInlineDiff) return;
-
-        clear();
-        onStale();
-      });
+    const changeListener = EditorView.updateListener.of((update) => {
+      if (update.docChanged && update.view === editorView.value) {
+        onDocumentChange(update);
+      }
     });
 
     view.dispatch({
       effects: StateEffect.appendConfig.of([
         inlineDiffField,
         inlineDiffTheme,
-        staleListener,
+        changeListener,
       ]),
     });
   }
@@ -157,8 +145,6 @@ export function useAIInlineDiff(
       return;
     }
 
-    install(view);
-    hasInlineDiff = true;
 
     view.dispatch({
       effects: setInlineDiffEffect.of(diff),
@@ -168,6 +154,7 @@ export function useAIInlineDiff(
   onScopeDispose(clear);
 
   return {
+    install,
     render,
     clear,
   };

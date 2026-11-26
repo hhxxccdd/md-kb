@@ -8,7 +8,7 @@
       :quality-checking="
         qualityStatus === 'checking' || qualityAIStatus === 'checking'
       "
-      :can-check-quality="status === '已保存' && Boolean(editorContent.trim())"
+      :can-check-quality="canCheckQuality"
       @quality-check="handleQualityCheck"
       @back="router.push('/')"
       @export="exportMarkdown"
@@ -41,7 +41,7 @@
       />
 
       <AiReviewPopover
-        :visible="reviewVisible"
+        :visible="reviewVisible && editorView === reviewView"
         :review="review"
         :status="reviewStatus"
         :error="reviewError"
@@ -69,6 +69,7 @@
 import {
   computed,
   ref,
+  shallowRef,
   onBeforeUnmount,
   watch,
   defineAsyncComponent,
@@ -97,6 +98,7 @@ import AiInlineHint from "../features/ai/components/AiInlineHint.vue";
 import { useAISelectionHint } from "../features/ai/composables/useAISelectionHint";
 import type { AIActionType, AISelectionHint } from "../features/ai/types/ai.ts";
 import { useAIInlineDiff } from "../features/ai/composables/useAIInlineDiff.ts";
+import { mapAIReviewRange } from "../features/ai/utils/mapAIReviewRange.ts";
 import MarkdownQualityDrawer from "../features/quality/components/MarkdownQualityDrawer.vue";
 import { useMarkdownQualityCheck } from "../features/quality/composables/useMarkdownQualityCheck";
 import type { MarkdownQualityIssue } from "../features/quality/types/markdownQuality";
@@ -139,15 +141,23 @@ const canInvite = computed(() => {
   );
 });
 const qualityDrawerVisible = ref(false);
+const canCheckQuality = computed(
+  () =>
+    documentLifecycle.value === "collaborating" &&
+    status.value === "已保存" &&
+    Boolean(editorContent.value.trim()),
+);
 
 //4.编辑器与协同资源句柄
 //获取封装组件myMdEditor实例
 const myMdEditorRef = ref<MarkdownEditorExpose>();
-const editorView = ref<EditorView>();
+const editorView = shallowRef<EditorView>();
 
 //5.AI功能状态
 const pendingTranslationSelection = ref<AISelectionHint>();
 const languageMenuVisible = ref(false);
+let reviewView: EditorView | undefined;
+let acceptingReview = false;
 
 const {
   hint: selectionHint,
@@ -206,11 +216,24 @@ const {
   },
 });
 
-const { render: renderAIInlineDiff, clear: clearAIInlineDiff } =
-  useAIInlineDiff(editorView, () => {
+const {
+  install: installAIInlineDiff,
+  render: renderAIInlineDiff,
+  clear: clearAIInlineDiff,
+} = useAIInlineDiff(editorView, (update) => {
+  const currentReview = review.value;
+  if (!currentReview || update.view !== reviewView || acceptingReview) return;
+
+  const range = mapAIReviewRange(update.changes, currentReview);
+  if (!range) {
     closeAIReview();
-    ElMessage.info("文档内容已变化，AI 建议已失效");
-  });
+    ElMessage.info("原选区内容已变化，AI 建议已失效");
+    return;
+  }
+
+  currentReview.from = range.from;
+  currentReview.to = range.to;
+});
 
 const {
   status: qualityStatus,
@@ -227,10 +250,7 @@ const {
 async function handleQualityCheck() {
   const content = editorContent.value;
 
-  if (!content.trim()) {
-    ElMessage.warning("文档内容为空,无法检查");
-    return;
-  }
+  if (!canCheckQuality.value) return;
 
   qualityDrawerVisible.value = true;
 
@@ -289,7 +309,13 @@ function startReview(
   targetLanguage?: string,
 ) {
   hideSelectionHInt();
+  const view = editorView.value;
+  if (!view || view.state.sliceDoc(selection.from, selection.to) !== selection.text) {
+    ElMessage.warning("原选区内容已经发生变化，请重新选择");
+    return;
+  }
 
+  reviewView = view;
   void startAIReview({
     action,
     inputText: selection.text,
@@ -335,23 +361,31 @@ function acceptAIReview() {
   const editor = myMdEditorRef.value;
   const currentReview = review.value;
 
-  if (!editor || !currentReview || !reviewResult.value) return;
+  if (
+    !editor ||
+    !currentReview ||
+    !reviewResult.value ||
+    editorView.value !== reviewView
+  ) return;
 
-  clearAIInlineDiff();
+  acceptingReview = true;
+  try {
+    const replaced = editor.replaceRange(
+      currentReview.from,
+      currentReview.to,
+      currentReview.expectedText,
+      reviewResult.value,
+    );
 
-  const replaced = editor.replaceRange(
-    currentReview.from,
-    currentReview.to,
-    currentReview.expectedText,
-    reviewResult.value,
-  );
+    if (!replaced) {
+      ElMessage.warning("原选区内容已经发生变化，请重新生成建议");
+      return;
+    }
 
-  if (!replaced) {
-    ElMessage.warning("原选区内容已经发生变化，请重新生成建议");
-    return;
+    closeAIReview();
+  } finally {
+    acceptingReview = false;
   }
-
-  closeAIReview();
 }
 
 const tryInitializeDocumentCollaboration = () => {
@@ -364,6 +398,7 @@ const tryInitializeDocumentCollaboration = () => {
 
 const handleEditorReady = (view: EditorView) => {
   editorView.value = view;
+  installAIInlineDiff(view);
   tryInitializeDocumentCollaboration();
 };
 
@@ -401,26 +436,17 @@ const copyInviteLink = async () => {
   }
 };
 
-const loadDocument = async (docId: string) => {
-  try {
-    const res = await getDocumentById(Number(docId));
-
-    doc.value = res.data;
-    isDocumentLoaded.value = true;
-    tryInitializeDocumentCollaboration();
-  } catch {}
-};
-
 const resetDocumentCollaboration = () => {
   disposeDocumentCollaboration();
   qualityDrawerVisible.value = false;
   resetQualityCheck();
+  reviewView = undefined;
   editorView.value = undefined;
 };
 
 watch(
   id,
-  (docId, previousDocId) => {
+  async (docId, previousDocId, onCleanup) => {
     disposeDocumentDraft();
     if (docId === previousDocId) return;
 
@@ -428,12 +454,26 @@ watch(
 
     isDocumentLoaded.value = false;
     doc.value = undefined;
-
+    editorContent.value = "";
+    status.value = "";
     documentLifecycle.value = docId ? "initializing-collab" : "draft";
 
     if (!docId) return;
 
-    void loadDocument(docId);
+    let current = true;
+    onCleanup(() => {
+      current = false;
+    });
+
+    try {
+      const res = await getDocumentById(Number(docId));
+      if (!current) return;
+      doc.value = res.data;
+      // 已存在的文档打开时就有已保存的版本。
+      status.value = "已保存";
+      isDocumentLoaded.value = true;
+      tryInitializeDocumentCollaboration();
+    } catch {}
   },
   { immediate: true },
 );
@@ -441,7 +481,7 @@ watch(
 watch(
   [review, reviewResult],
   ([currentReview, result]) => {
-    if (!currentReview || !result) {
+    if (!currentReview || !result || editorView.value !== reviewView) {
       clearAIInlineDiff();
       return;
     }

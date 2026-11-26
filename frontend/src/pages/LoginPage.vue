@@ -32,7 +32,7 @@
                     </div>
                     <div class="form-item">
                         <label class="form-label">密码</label>
-                        <input type="text" v-model="password" class="form-input" placeholder="密码" required>
+                        <input type="password" autocomplete="current-password" v-model="password" class="form-input" placeholder="密码" required>
                     </div>
                     <button type="button" class="btn-primary" @click="login">登录</button>
                 </form>
@@ -68,7 +68,7 @@
                 </div>
                 <div class="form-item">
                     <label class="form-label">密码</label>
-                    <input type="password" class="form-input" v-model="password" placeholder="请设置密码" required />
+                    <input type="password" autocomplete="new-password" class="form-input" v-model="password" placeholder="请设置密码" required />
                 </div>
                 <button type="button" class="btn-primary" @click="register">注册</button>
             </form>
