@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CI: 'true'
+      COLLAB_TEST_DATABASE_URL: mysql://root@127.0.0.1:13306/collabmd_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            backend/package-lock.json
+      - name: Install backend dependencies
+        run: npm ci --prefix backend
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+      - name: Generate Prisma client
+        run: npm exec --prefix backend -- prisma generate --schema backend/prisma/schema.prisma
+      - name: Start isolated MySQL and Redis
+        run: docker compose -f compose.test.yml up -d --wait --wait-timeout 180
+      - name: Apply all migrations to the test database
+        run: npm run test:db --prefix backend
+      - name: TypeScript checks
+        run: |
+          npm run typecheck --prefix backend
+          npm run typecheck --prefix frontend
+      # No ESLint configuration existed in either project. TypeScript checks retain strictness.
+      - name: Vitest backend
+        run: npm test --prefix backend
+      - name: Vitest frontend
+        run: npm test --prefix frontend
+      - name: Existing frontend regression tests
+        run: npm run test:legacy --prefix frontend
+      - name: Backend integrations including existing Yjs tests
+        run: npm run test:integration --prefix backend
+      - name: Install Chromium
+        run: npm exec --prefix frontend -- playwright install --with-deps chromium
+      - name: Playwright end-to-end tests
+        run: npm run test:e2e --prefix frontend
+      - name: Verify critical tests detect injected business errors
+        run: npm run test:regressions --prefix frontend
+      - name: Backend production build
+        run: npm run build --prefix backend
+      - name: Frontend production build
+        run: npm run build --prefix frontend
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+            frontend/.local/regressions.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Stop disposable services
+        if: always()
+        run: docker compose -f compose.test.yml down --volumes

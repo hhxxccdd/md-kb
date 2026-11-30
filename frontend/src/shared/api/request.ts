@@ -1,9 +1,10 @@
 import axios from "axios";
 import router from "../../app/router";
 import { ApiCode } from "../types/api";
+import { API_ORIGIN } from './origin';
 
 const request = axios.create({
-  baseURL: "http://localhost:3000/api",
+  baseURL: `${API_ORIGIN}/api`,
   timeout: 10000,
 });
 

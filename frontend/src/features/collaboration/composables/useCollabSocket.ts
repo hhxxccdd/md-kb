@@ -1,4 +1,5 @@
 import { ref } from "vue";
+import { API_ORIGIN } from '../../../shared/api/origin';
 import type {
   CollabMessage,
   CollaborationPhase,
@@ -62,7 +63,7 @@ export const UseCollabSocket = (options: UseCollabSocketOptions) => {
       token,
       sync: "delta",
     });
-    const socket = new WebSocket("ws://localhost:3000/ws/collab?" + params);
+    const socket = new WebSocket(API_ORIGIN.replace(/^http/, 'ws') + "/ws/collab?" + params);
     activeSocket = socket;
     phase.value = "connecting";
     error.value = "";

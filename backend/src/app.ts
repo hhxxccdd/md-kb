@@ -11,7 +11,7 @@ import { setupCollabServer } from './modules/collab/server';
 import { flushAllSaves } from "./modules/collab/persistence";
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const uploadsRoot = path.join(process.cwd(), 'src', 'uploads');
 
 const server = http.createServer(app)

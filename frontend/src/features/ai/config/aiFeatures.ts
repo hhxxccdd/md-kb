@@ -1,15 +1,16 @@
 import type { AIFeatureConfig, AIActionType } from "../types/ai";
+import { API_ORIGIN } from '../../../shared/api/origin';
 
 export const AI_FEATURES: Record<AIActionType, AIFeatureConfig> = {
   polish: {
     key: "polish",
     title: "✨ AI 润色",
-    url: "http://localhost:3000/api/ai/polish",
+    url: `${API_ORIGIN}/api/ai/polish`,
   },
   translate: {
     key: "translate",
     title: "🌐 AI 翻译",
-    url: "http://localhost:3000/api/ai/translate",
+    url: `${API_ORIGIN}/api/ai/translate`,
   }
 };
 
