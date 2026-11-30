@@ -7,14 +7,11 @@ export interface ChatMessage {
 //AI 请求参数
 export interface ChatParams {
     model: string
-    input: { messages: ChatMessage[] }
-    parameters?: {
-        stream?: boolean
-        result_format?: 'text' | 'message'
-        incremental_output?: boolean
-        response_format?: {
-            type: 'text' | 'json_object'
-        }
+    messages: ChatMessage[]
+    stream?: boolean
+    enable_thinking?: boolean
+    response_format?: {
+        type: 'text' | 'json_object'
     }
 }
 

@@ -35,7 +35,7 @@ const addLineNumbers = (content: string) =>
 
 const extractResponseContent = (data: any): string => {
   const content =
-    data?.output?.choices?.[0]?.message?.content ?? data?.output?.text;
+    data?.choices?.[0]?.message?.content;
 
   if (typeof content !== "string" || !content.trim()) {
     throwAIError("AI质量检查返回了空结果", 502);
@@ -117,14 +117,12 @@ export const checkMarkdownQualityWithAI = async (content: string) => {
 
   const params: ChatParams = {
     model: AI_CONFIG.MODEL,
-    input: { messages: [{ role: "user", content: prompt }] },
-    parameters: {
-      stream: false,
-      result_format: "message",
-      // 质量检查需要被程序解析，不能只依赖提示词约束模型输出。
-      response_format: {
-        type: "json_object",
-      },
+    messages: [{ role: "user", content: prompt }],
+    stream: false,
+    enable_thinking: false,
+    // 质量检查需要被程序解析，不能只依赖提示词约束模型输出。
+    response_format: {
+      type: "json_object",
     },
   };
 

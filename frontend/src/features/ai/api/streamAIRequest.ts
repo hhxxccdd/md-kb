@@ -60,6 +60,13 @@ export async function streamAIRequest(
   })
 
   if(!response.ok){
+    const data = await response.json().catch(() => undefined);
+    if (typeof data?.msg === 'string' && data.msg) {
+      throw new Error(data.msg);
+    }
+    if (response.status === 429) {
+      throw new Error('AI调用过于频繁，请稍后重试');
+    }
     throw new Error(`AI request failed: ${response.status}`)
   }
 

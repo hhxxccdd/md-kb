@@ -20,4 +20,5 @@ export const ApiCode = {
   Forbidden: 30006,
   InternalError: 90000,
   DatabaseError: 90001,
+  AIRateLimited: 90002,
 } as const

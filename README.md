@@ -197,9 +197,9 @@ EMAIL_USER="your-email@qq.com"
 EMAIL_PASS="your-smtp-authorization-code"
 
 # 通义千问
-API_URL="https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation"
+API_URL="https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
 TONGYI_API_KEY="your-api-key"
-TONGYI_MODEL_NAME="qwen-turbo"
+TONGYI_MODEL_NAME="qwen3.8-flash"
 TONGYI_API_TIMEOUT="30000"
 ```
 

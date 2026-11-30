@@ -113,7 +113,9 @@ request.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    if (msg) {
+    if (typeof msg === "string" && msg) {
+      // 页面捕获同一个错误时，也应读取到后端的具体原因。
+      error.message = msg;
       ElMessage.error(msg);
     } else {
       ElMessage.error("请求失败，请稍后重试");

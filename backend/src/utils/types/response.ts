@@ -29,4 +29,5 @@ export const ApiCode = {
   // 9xxxx: 系统级错误
   InternalError: 90000,
   DatabaseError: 90001,
+  AIRateLimited: 90002,
 } as const
