@@ -19,7 +19,7 @@ jobs:
        (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - name: Resolve trusted main revision and require successful CI
         id: revision
@@ -38,22 +38,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.revision.outputs.sha }}
-      - name: Build app images and bundle all runtime images
-        env:
-          VERSION: ${{ steps.revision.outputs.sha }}
-        run: |
-          set -euo pipefail
-          docker build --build-arg APP_VERSION="$VERSION" -t collabmd-backend:$VERSION -f backend/Dockerfile .
-          docker build --build-arg APP_VERSION="$VERSION" -t collabmd-web:$VERSION -f frontend/Dockerfile .
-          docker pull mysql:8.0
-          docker pull redis:7-alpine
-          docker tag mysql:8.0 collabmd-mysql:$VERSION
-          docker tag redis:7-alpine collabmd-redis:$VERSION
-          mkdir bundle
-          docker save collabmd-backend:$VERSION collabmd-web:$VERSION collabmd-mysql:$VERSION collabmd-redis:$VERSION | gzip > bundle/images.tar.gz
-          cp compose.prod.yml bundle/
-          cp -r deploy bundle/
-          tar -czf release.tar.gz -C bundle .
       - name: Configure pinned SSH identity
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -63,6 +47,43 @@ jobs:
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+      - name: Build app images and bundle missing runtime images
+        env:
+          VERSION: ${{ steps.revision.outputs.sha }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9.-]+$ && "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ && "$DEPLOY_PORT" =~ ^[0-9]+$ ]]
+          ssh -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" 'docker version >/dev/null'
+          docker build --build-arg APP_VERSION="$VERSION" -t collabmd-backend:$VERSION -f backend/Dockerfile .
+          docker build --build-arg APP_VERSION="$VERSION" -t collabmd-web:$VERSION -f frontend/Dockerfile .
+          docker pull mysql:8.0
+          docker pull redis:7-alpine
+          images=(collabmd-backend:$VERSION collabmd-web:$VERSION)
+          for service in mysql redis; do
+            if [[ $service == mysql ]]; then source=mysql:8.0; else source=redis:7-alpine; fi
+            digest=$(docker image inspect "$source" --format '{{index .RepoDigests 0}}')
+            digest=${digest##*@sha256:}
+            [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+            cache="collabmd-cache-$service:$digest"
+            docker tag "$source" "$cache"
+            docker tag "$source" "collabmd-$service:$VERSION"
+            # Digest-named cache tags survive docker save/load across Docker image stores.
+            # Retagging a cached image never restarts or upgrades the running database/cache.
+            if ssh -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "docker image inspect '$cache' >/dev/null 2>&1 && docker tag '$cache' collabmd-$service:$VERSION"; then
+              echo "Reuse cached $service image: $digest"
+            else
+              images+=("collabmd-$service:$VERSION" "$cache")
+            fi
+          done
+          mkdir bundle
+          docker save "${images[@]}" | gzip > bundle/images.tar.gz
+          cp compose.prod.yml bundle/
+          cp -r deploy bundle/
+          tar -czf release.tar.gz -C bundle .
+          du -h release.tar.gz
       - name: Transfer and deploy without registry access on server
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
@@ -77,9 +98,9 @@ jobs:
           ssh -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" 'set -eu; test "$(uname -m)" = x86_64; command -v docker python3 curl flock gzip tar; test -w /opt/collabmd/incoming; docker compose version'
           # A few parallel SSH streams help on the high-latency runner-to-server link.
           # The server only assembles the bundle after every chunk transferred successfully.
-          split -b 16M -d -a 4 release.tar.gz release.part-
+          split -b 8M -d -a 4 release.tar.gz release.part-
           ssh -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p /opt/collabmd/incoming/$VERSION.parts"
-          printf '%s\0' release.part-* | xargs -0 -n 1 -P 4 bash -c '
+          printf '%s\0' release.part-* | xargs -0 -n 1 -P 8 bash -c '
             set -euo pipefail
             scp -P "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "$1" "$DEPLOY_USER@$DEPLOY_HOST:/opt/collabmd/incoming/$VERSION.parts/"
           ' _
