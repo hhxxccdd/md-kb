@@ -4,7 +4,7 @@
 
 ## 方案与文件
 
-GitHub runner 构建后端、前端 Nginx 镜像，拉取并重新标记 MySQL / Redis 镜像，将四个镜像一次 `docker save` 打包，以 16 MiB 分片通过四路并行、固定主机密钥的 SSH/SCP 传输。所有分片成功后才按序拼接、解包及部署；任一传输失败则终止。服务器仅 `docker load`，Compose 全部 `pull_policy: never`。服务器不从 Docker Hub 下载任何镜像，也不在 2 GB 内存机器上编译前端。
+GitHub runner 构建后端、前端 Nginx 镜像，拉取 MySQL / Redis 并按官方仓库 digest 生成缓存标签。服务器已有对应缓存时只追加本次发布标签；缺少时才把该基础镜像一起打包。前后端每次都由 runner 构建并传输。镜像以 `docker save` 打包，以 8 MiB 分片通过八路并行、固定主机密钥的 SSH/SCP 传输。所有分片成功后才按序拼接、解包及部署；任一传输失败则终止。服务器仅 `docker load`，Compose 全部 `pull_policy: never`。服务器不从 Docker Hub 下载任何镜像，也不在 2 GB 内存机器上编译前端。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -21,6 +21,7 @@ GitHub runner 构建后端、前端 Nginx 镜像，拉取并重新标记 MySQL /
 | `backend/src/modules/doc/upload.ts` | 生产图片改为同源相对 URL |
 | `frontend/src/shared/api/origin.ts` | 生产显式 `same-origin`，开发保持旧默认地址 |
 | `backend/src/modules/ai/controller.ts`、`client.ts` | 生产 AI 默认关闭、输入长度及输出 token 上限 |
+| `frontend/test/e2e/collabmd.spec.ts` | 已有登录夹具等待动画提示消失，修复云端点击被遮挡的竞态；不新增用例 |
 
 MySQL / Redis 不暴露主机端口。默认数据卷 `collabmd_mysql_data`、`collabmd_redis_data`、`collabmd_uploads`；生产不要更改 DATA_PREFIX。任何部署/回滚均不运行 `down -v`。应用内存限制 384 MB，MySQL 512 MB、Redis 96 MB、Nginx 64 MB；仍需观察真实 2 GB 机器的内存和磁盘。只保留近两三个应用版本及必要镜像，备份定期另存；脚本不自动删除数据或旧镜像。首次建议至少有 8 GB 可用空间。镜像目前为 amd64，服务器必须 `uname -m` 返回 x86_64。
 
@@ -53,6 +54,20 @@ MySQL / Redis 不暴露主机端口。默认数据卷 `collabmd_mysql_data`、`c
 - 部署 PR：[#6](https://github.com/hhxxccdd/md-kb/pull/6)，已合入；[main CI](https://github.com/hhxxccdd/md-kb/actions/runs/47029372068) 全部通过。
 - [首次自动 CD](https://github.com/hhxxccdd/md-kb/actions/runs/47029929204) 已完成镜像构建和 SSH 认证，但单路 SCP 在约 5 分钟内只传输约 12 MiB，无法在原 30 分钟内传完约 400 MB。维护者代理主动取消此次运行；当时尚未启动应用或执行迁移，不能记为部署成功。
 - 据实调整为四路并行 SSH 分片传输，部署作业时限 90 分钟；没有改变 CI 时限、测试断言、迁移及健康检查标准。后续发布和服务器验收以实际 CD 日志为准。
+- [第二次 CD](https://github.com/hhxxccdd/md-kb/actions/runs/47032485906) 镜像构建 93 秒成功，但最终一个分片仍未完成，作业在约 90 分钟后被取消（GitHub conclusion 为 cancelled，日志 `The operation was canceled`）。没有执行解包、迁移或启动应用，不能计为部署通过。
+- 根据该实测调整：官方 MySQL/Redis 镜像通过 digest 缓存，减少重复传输；本次将本地验收时已拉取、digest 与该次 runner 日志一致的两个官方镜像以 SSH 离线预热到服务器。后续新服务器缺少缓存时，CD 仍会自动把缺少的基础镜像打包传输。改为 8 MiB / 八路并行，部署作业时限 180 分钟。CI 标准及业务代码不变。
+- 传输调整 PR [#7](https://github.com/hhxxccdd/md-kb/pull/7) 的 Push/PR CI 均成功，合入 main 为 `e01cdcc9fbbd0febc50cc443c5fadec30b2586f2`。[该 main CI](https://github.com/hhxxccdd/md-kb/actions/runs/47032030407) 再次全部通过：Vitest 43、原有前端回归 6、后端集成 15、Playwright 7，共 71 项通过、0 失败；8/8 业务错误注入均被相应断言发现。
+
+| 该 main CI 阶段 | 结果 | 实际耗时 |
+| --- | --- | --- |
+| 前后端依赖安装 | 成功 | 3 秒 / 4 秒 |
+| 隔离 MySQL/Redis 启动、迁移 | 成功 | 22 秒 / 1 秒 |
+| 前后端类型检查 | 成功 | 7 秒 |
+| 后端 / 前端 Vitest | 成功 | 1 秒 / 1 秒 |
+| 前端原有回归 / 后端集成 | 成功 | 1 秒 / 8 秒 |
+| Chromium 安装 / Playwright | 成功 | 13 秒 / 106 秒 |
+| 错误注入验证 | 成功 | 10 秒 |
+| 后端 / 前端生产构建 | 成功 | 1 秒 / 12 秒 |
 
 验证使用独立 Compose 项目 `collabmd-deploy-validation`、前缀 `collabmd_deploy_validation` 的卷及随机临时凭据。临时脚本与 audit 结果仅在 `.local/deployment`，未加入测试套件。已有 CI 测试标准不变，部署分支应在合并前继续通过 CI。专用账号真实 SSH 登录和 Docker 权限已通过；完整应用首次发布与回滚需以实际 CD 运行日志及服务器版本检查为准，不能将本地服务重建验证等同于云端首次发布。
 
