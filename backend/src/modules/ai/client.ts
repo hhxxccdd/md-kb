@@ -85,7 +85,9 @@ async function request(params: ChatParams, stream: boolean) {
     if (remaining <= 0) throwAIError("AI接口请求超时，请稍后重试", 504);
 
     try {
-      const response = await aiClient.post("", { ...params, stream }, {
+      const response = await aiClient.post("", { ...params, stream,
+        max_tokens: Math.max(1, Math.min(4096, Number(process.env.AI_MAX_OUTPUT_TOKENS) || 1024)),
+      }, {
         responseType: stream ? "stream" : "json",
         timeout: remaining,
       });

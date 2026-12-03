@@ -13,3 +13,7 @@ stats.html
 test-results/
 playwright-report/
 coverage/
+app.env
+production.env
+*.key
+release.tar.gz

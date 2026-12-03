@@ -1,0 +1,80 @@
+name: collabmd-prod
+x-logging: &logging
+  driver: json-file
+  options: { max-size: '10m', max-file: '3' }
+services:
+  mysql:
+    image: collabmd-mysql:${APP_VERSION:?Set APP_VERSION}
+    pull_policy: never
+    command: ['--lower-case-table-names=1', '--innodb-buffer-pool-size=128M', '--max-connections=40', '--performance-schema=OFF']
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Required}
+      MYSQL_DATABASE: collabmd
+      MYSQL_USER: collabmd
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Required}
+    volumes: [mysql_data:/var/lib/mysql]
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ['CMD-SHELL', 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mysql -uroot -Nse "SELECT 1" >/dev/null']
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+  redis:
+    image: collabmd-redis:${APP_VERSION:?Set APP_VERSION}
+    pull_policy: never
+    command: ['redis-server', '--appendonly', 'yes', '--maxmemory', '48mb', '--maxmemory-policy', 'noeviction']
+    volumes: [redis_data:/data]
+    mem_limit: 96m
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 3s
+      retries: 10
+  backend:
+    image: collabmd-backend:${APP_VERSION:?Set APP_VERSION}
+    pull_policy: never
+    env_file: ./app.env
+    environment:
+      NODE_ENV: production
+      APP_VERSION: ${APP_VERSION}
+      DATABASE_URL: mysql://collabmd:${MYSQL_PASSWORD:?Required}@mysql:3306/collabmd
+      REDIS_HOST: redis
+      REDIS_PORT: '6379'
+      NODE_OPTIONS: --max-old-space-size=256
+    volumes: [uploads:/app/src/uploads]
+    mem_limit: 384m
+    stop_grace_period: 40s
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/api/health',{signal:AbortSignal.timeout(4000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+  web:
+    image: collabmd-web:${APP_VERSION:?Set APP_VERSION}
+    pull_policy: never
+    ports: ['127.0.0.1:8080:80']
+    mem_limit: 64m
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      backend: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1/api/health']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+volumes:
+  mysql_data: { name: '${DATA_PREFIX:-collabmd}_mysql_data' }
+  redis_data: { name: '${DATA_PREFIX:-collabmd}_redis_data' }
+  uploads: { name: '${DATA_PREFIX:-collabmd}_uploads' }

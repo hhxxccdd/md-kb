@@ -33,6 +33,9 @@ const test = base.extend<{ people: { owner: Page; peer: Page; contexts: BrowserC
         await page.getByPlaceholder('密码', { exact: true }).fill(password);
         await page.getByRole('button', { name: '登录', exact: true }).filter({ visible: true }).click();
         await expect(page.getByRole('button', { name: '新建文档' })).toBeVisible();
+        // The login toast animates across the new-document button. Wait for the
+        // transient overlay before handing this page to the two-context scenario.
+        await expect(page.getByText('登录成功', { exact: true })).toBeHidden();
       }
       await use({ owner: pages[0]!, peer: pages[1]!, contexts });
     } finally {
