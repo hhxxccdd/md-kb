@@ -1,10 +1,10 @@
 # CollabMD 受限部署与 CD
 
-日期：2026-12-03。工作分支 `feat/deployment-cd` 基于已验收的 `feat/testing-ci`。维护者授权直接配置后，CI PR #4 已按质量门禁合入 main（`cf47d0a`）。服务器 `101.42.44.65:22` 已核查为空机；专用 deploy 账号、密钥登录、随机数据库/JWT 配置和五项 GitHub Environment Secrets 已配置，真实值不进入仓库。CD 暂保持关闭，等待部署 PR 的 CI 和 main 的 CI 成功后才启用。不新增业务功能或测试用例。
+日期：2026-12-03。工作分支 `feat/deployment-cd` 基于已验收的 `feat/testing-ci`。CI PR #4、部署 PR #6 均已按质量门禁合入 main；部署提交 `09f072e` 的 main Push CI 全部成功。服务器 `101.42.44.65:22` 已核查为空机；专用 deploy 账号、密钥登录、随机数据库/JWT 配置和五项 GitHub Environment Secrets 已配置，真实值不进入仓库。`CD_ENABLED=true`，main 成功 CI 已实际自动触发 CD。不新增业务功能或测试用例。
 
 ## 方案与文件
 
-GitHub runner 构建后端、前端 Nginx 镜像，拉取并重新标记 MySQL / Redis 镜像，将四个镜像一次 `docker save` 打包，通过固定主机密钥的 SSH/SCP 传输。服务器仅 `docker load`，Compose 全部 `pull_policy: never`。服务器不从 Docker Hub 下载任何镜像，也不在 2 GB 内存机器上编译前端。
+GitHub runner 构建后端、前端 Nginx 镜像，拉取并重新标记 MySQL / Redis 镜像，将四个镜像一次 `docker save` 打包，以 16 MiB 分片通过四路并行、固定主机密钥的 SSH/SCP 传输。所有分片成功后才按序拼接、解包及部署；任一传输失败则终止。服务器仅 `docker load`，Compose 全部 `pull_policy: never`。服务器不从 Docker Hub 下载任何镜像，也不在 2 GB 内存机器上编译前端。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -47,6 +47,12 @@ MySQL / Redis 不暴露主机端口。默认数据卷 `collabmd_mysql_data`、`c
 | 已有相关回归 | Vitest 43、前端原有回归 6、AI 集成 8 项通过，0 失败；未新增用例 |
 
 云端首次部署分支 Push CI 曾有一个 E2E 等待编辑器超时，而同提交 PR CI 成功。已检查失败截图和 trace：新建按钮点击坐标位于登录成功提示框动画覆盖的边缘，点击后没有任何编辑器资源请求。修复仅在已有登录夹具中等待该临时提示消失，再进入双上下文场景；保留全部用例、断言和原超时时间，不增加重试。
+
+## 云端运行记录
+
+- 部署 PR：[#6](https://github.com/hhxxccdd/md-kb/pull/6)，已合入；[main CI](https://github.com/hhxxccdd/md-kb/actions/runs/47029372068) 全部通过。
+- [首次自动 CD](https://github.com/hhxxccdd/md-kb/actions/runs/47029929204) 已完成镜像构建和 SSH 认证，但单路 SCP 在约 5 分钟内只传输约 12 MiB，无法在原 30 分钟内传完约 400 MB。维护者代理主动取消此次运行；当时尚未启动应用或执行迁移，不能记为部署成功。
+- 据实调整为四路并行 SSH 分片传输，部署作业时限 90 分钟；没有改变 CI 时限、测试断言、迁移及健康检查标准。后续发布和服务器验收以实际 CD 日志为准。
 
 验证使用独立 Compose 项目 `collabmd-deploy-validation`、前缀 `collabmd_deploy_validation` 的卷及随机临时凭据。临时脚本与 audit 结果仅在 `.local/deployment`，未加入测试套件。已有 CI 测试标准不变，部署分支应在合并前继续通过 CI。专用账号真实 SSH 登录和 Docker 权限已通过；完整应用首次发布与回滚需以实际 CD 运行日志及服务器版本检查为准，不能将本地服务重建验证等同于云端首次发布。
 
