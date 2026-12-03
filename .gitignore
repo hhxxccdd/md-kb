@@ -9,3 +9,7 @@ log.txt
 backend/src/uploads/
 backend/src/modules/uploads/
 stats.html
+.local/
+test-results/
+playwright-report/
+coverage/

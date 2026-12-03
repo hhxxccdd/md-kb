@@ -1,9 +1,10 @@
 import axios from "axios";
 import router from "../../app/router";
 import { ApiCode } from "../types/api";
+import { API_ORIGIN } from './origin';
 
 const request = axios.create({
-  baseURL: "http://localhost:3000/api",
+  baseURL: `${API_ORIGIN}/api`,
   timeout: 10000,
 });
 
@@ -113,7 +114,9 @@ request.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    if (msg) {
+    if (typeof msg === "string" && msg) {
+      // 页面捕获同一个错误时，也应读取到后端的具体原因。
+      error.message = msg;
       ElMessage.error(msg);
     } else {
       ElMessage.error("请求失败，请稍后重试");

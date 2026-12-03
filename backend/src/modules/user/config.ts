@@ -20,8 +20,8 @@ export const EMAIL_CONFIG = {
   port: 587,
   secure: false,
   auth: {
-    user: process.env.EMAIL_USER || '541033895@qq.com',
-    pass: process.env.EMAIL_PASS || 'crxlaqmdleeubfgf',
+    user: process.env.EMAIL_USER || '',
+    pass: process.env.EMAIL_PASS || '',
   },
 };
 

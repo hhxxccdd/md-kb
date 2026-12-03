@@ -5,9 +5,15 @@
   "main": "index.js",
   "scripts": {
     "dev": "ts-node src/app.ts",
+    "test:ai": "node --test -r ts-node/register test/ai-flow.test.cjs",
     "test:collab": "node --test -r ts-node/register test/collab-reconnect.test.cjs",
     "build": "tsc",
-    "start": "node dist/app.js"
+    "start": "node dist/app.js",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:integration": "node test/run-integration.cjs",
+    "test:db": "node test/prepare-db.cjs"
   },
   "keywords": [],
   "author": "",
@@ -40,6 +46,7 @@
     "@types/multer": "^2.1.0",
     "@types/nodemailer": "^8.0.0",
     "@types/ws": "^8.18.1",
-    "prisma": "^5.22.0"
+    "prisma": "^5.22.0",
+    "vitest": "^5.1.2"
   }
 }

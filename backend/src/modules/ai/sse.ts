@@ -29,6 +29,7 @@ export const initSSE = (req: Request, res: Response) => {
     res.write(':connected\n\n');
 
     const send = (data: Partial<SSEData>) => {
+        if (res.writableEnded || res.destroyed) return;
         const playload: SSEData = {
             status: SSEStatus.LOADING,
             ...data
@@ -55,7 +56,7 @@ export const initSSE = (req: Request, res: Response) => {
     })
 
     const close = () => {
-        // 只发done，不执行res.end()
+        if (res.writableEnded || res.destroyed) return;
         send({ status: SSEStatus.DONE })
         cleanup()
     };

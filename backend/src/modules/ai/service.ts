@@ -5,6 +5,7 @@ import { initSSE, SSEStatus } from "./sse";
 import { ChatParams } from "./type";
 import { AI_CONFIG } from "./config";
 import { requestAI } from "./client";
+import { StringDecoder } from "node:string_decoder";
 
 
 // 流式文本改写只支持润色和翻译。
@@ -45,22 +46,21 @@ export async function handleAIStream(req: Request, res: Response, templateType: 
         //构建AI请求参数
         const chatParams: ChatParams = {
             model: AI_CONFIG.MODEL,
-            input: { messages: [{ role: 'user', content: prompt }] },
-            parameters: {
-                stream: true,
-                result_format: 'message',
-                incremental_output: true
-            }
+            messages: [{ role: 'user', content: prompt }],
+            stream: true,
+            enable_thinking: false,
         }
 
         //发送请求
         const stream = await requestAI(chatParams)
 
         let buffer = ""
+        const decoder = new StringDecoder('utf8')
 
         //监听流式数据（通用流式解析）
         stream.on('data', (chunk: Buffer) => {
-            buffer += chunk.toString('utf8');
+            buffer += decoder.write(chunk);
+            buffer = buffer.replace(/\r\n/g, '\n');
             const events = buffer.split('\n\n'); // 用\n\n分割
             buffer = events.pop() || '';
 
@@ -69,26 +69,30 @@ export async function handleAIStream(req: Request, res: Response, templateType: 
                 const dataLine = event.split('\n').find(line => line.startsWith('data:'));
                 if (!dataLine) continue;
 
+                const jsonStr = dataLine.replace(/^data:\s*/, '').trim();
+                if (jsonStr === '[DONE]') {
+                    close();
+                    return;
+                }
+
                 try {
-                    const jsonStr = dataLine.replace(/^data:\s*/, '').trim();
                     const data = JSON.parse(jsonStr);
-                    const incrementalContent =
-                        data.output?.choices?.[0]?.message?.content ??
-                        data.output?.text ??
-                        '';
+                    if (data.error) {
+                        send({ status: SSEStatus.ERROR, content: 'AI生成失败，请稍后重试' });
+                        res.end();
+                        return;
+                    }
+                    const incrementalContent = data.choices?.[0]?.delta?.content ?? '';
 
                     if (incrementalContent) {
-                        send({ content: incrementalContent }); // ✅ 能执行到这里
+                        send({ content: incrementalContent });
                     }
 
-                    const finishReason =
-                        data.output?.choices?.[0]?.finish_reason ??
-                        data.output?.finish_reason;
+                    const finishReason = data.choices?.[0]?.finish_reason;
 
-                    if (finishReason === "stop") {
-                        setTimeout(() => {
-                            close();
-                        }, 100);
+                    if (finishReason) {
+                        close();
+                        return;
                     }
                 } catch (e) {
                     continue;
@@ -98,7 +102,7 @@ export async function handleAIStream(req: Request, res: Response, templateType: 
         //流异常/结束
         stream.on("error", (err: any) => {
             send({ status: SSEStatus.ERROR, content: err.message });
-            close();
+            res.end();
         });
         stream.on("end", () => {
             close();

@@ -21,7 +21,8 @@ function loadFrontendTs(filename, modules = new Map()) {
   if (modules.has(filename)) return modules.get(filename);
   const exports = {};
   modules.set(filename, exports);
-  const source = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
+  // Node has no Vite environment; keep the normal localhost defaults in this harness.
+  const source = ts.transpileModule(fs.readFileSync(filename, "utf8").replaceAll("import.meta.env", "({})"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const importModule = (id) => id.startsWith(".")
@@ -43,6 +44,9 @@ async function until(check, label) {
 test("断线后双向补同步，后端重启后恢复同一份 Yjs 历史", { timeout: 20_000 }, async (t) => {
   const databaseUrl = process.env.COLLAB_TEST_DATABASE_URL;
   assert.ok(databaseUrl, "请将 COLLAB_TEST_DATABASE_URL 指向已执行迁移的测试库");
+  const database = new URL(databaseUrl);
+  assert.ok(['127.0.0.1', 'localhost'].includes(database.hostname) && database.pathname.endsWith('_test'),
+    '协同测试仅允许本机且名称以 _test 结尾的数据库');
   process.env.DATABASE_URL = databaseUrl;
 
   const prisma = require("../src/utils/prisma").default;

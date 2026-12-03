@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "types": ["vite/client", "node"],
+    "noEmit": true
+  },
+  "include": ["src/**/*.ts", "src/**/*.vue", "test/unit/**/*.ts", "test/e2e/**/*.ts", "vitest.config.ts", "playwright.config.ts"]
+}

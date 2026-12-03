@@ -15,8 +15,8 @@
 - **文件**：`backend/src/modules/user/config.ts` 第 23-25 行
 - **现状**：
   ```typescript
-  user: process.env.EMAIL_USER || '541033895@qq.com',
-  pass: process.env.EMAIL_PASS || 'crxlaqmdleeubfgf',
+  user: process.env.EMAIL_USER || 'your-email@example.test',
+  pass: process.env.EMAIL_PASS || 'your-smtp-authorization-code',
   ```
 - **风险**：任何有仓库权限的人都能拿到 QQ 邮箱密码，可以冒充系统发送邮件
 - **修复**：删除硬编码 fallback，启动时校验环境变量是否存在，不存在则报错退出
