@@ -1,6 +1,16 @@
 # CollabMD 受限部署与 CD
 
-日期：2026-12-03。工作分支 `feat/deployment-cd` 基于已验收的 `feat/testing-ci`。CI PR #4、部署 PR #6 均已按质量门禁合入 main；部署提交 `09f072e` 的 main Push CI 全部成功。服务器 `101.42.44.65:22` 已核查为空机；专用 deploy 账号、密钥登录、随机数据库/JWT 配置和五项 GitHub Environment Secrets 已配置，真实值不进入仓库。`CD_ENABLED=true`，main 成功 CI 已实际自动触发 CD。不新增业务功能或测试用例。
+日期：2026-12-03。CI PR #4、部署 PR #6、传输修复 PR #7/#8 均按质量门禁合入 main。首次成功应用版本为 `b4f276734ead457d44d8488bf891d285d00d6342`；[main CI](https://github.com/hhxxccdd/md-kb/actions/runs/47045194022) 与[自动 CD](https://github.com/hhxxccdd/md-kb/actions/runs/47045630572) 均成功。服务器 `101.42.44.65:22` 已完成受限部署；专用 deploy 账号、密钥登录、随机数据库/JWT 配置和五项 GitHub Environment Secrets 均已配置，真实值不进入仓库。`CD_ENABLED=true`，后续 main 的成功 Push CI 自动触发发布。不新增业务功能或测试用例。
+
+## 当前访问方式
+
+在本次配置所用 Windows 电脑的 PowerShell 中运行以下命令，保持该窗口打开，然后访问 `http://127.0.0.1:18080`：
+
+```powershell
+ssh -i "$env:USERPROFILE\.ssh\collabmd_deploy" -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -N -L 127.0.0.1:18080:127.0.0.1:8080 -p 22 deploy@101.42.44.65
+```
+
+在页面自行注册，使用用户名和密码登录。没有预置账号；部署验收所建的临时账号、文档、图片和 Redis 验证键已定向清理，没有重置数据库。SMTP 未配置，邮箱验证码登录暂不可用。AI 保持关闭。私钥保存在本机用户目录 `.ssh/collabmd_deploy`，不在项目目录；不要分享私钥。应用、MySQL、Redis 均未开放公网服务端口。
 
 ## 方案与文件
 
@@ -69,7 +79,38 @@ MySQL / Redis 不暴露主机端口。默认数据卷 `collabmd_mysql_data`、`c
 | 错误注入验证 | 成功 | 10 秒 |
 | 后端 / 前端生产构建 | 成功 | 1 秒 / 12 秒 |
 
-验证使用独立 Compose 项目 `collabmd-deploy-validation`、前缀 `collabmd_deploy_validation` 的卷及随机临时凭据。临时脚本与 audit 结果仅在 `.local/deployment`，未加入测试套件。已有 CI 测试标准不变，部署分支应在合并前继续通过 CI。专用账号真实 SSH 登录和 Docker 权限已通过；完整应用首次发布与回滚需以实际 CD 运行日志及服务器版本检查为准，不能将本地服务重建验证等同于云端首次发布。
+### 最终成功发布与服务器验收
+
+- PR [#8](https://github.com/hhxxccdd/md-kb/pull/8) 的完整 Push/PR CI 均成功后合入；最终 [main CI](https://github.com/hhxxccdd/md-kb/actions/runs/47045194022) 再次通过 71 项测试，0 失败；8/8 错误注入均被发现。
+- [成功 CD](https://github.com/hhxxccdd/md-kb/actions/runs/47045630572) 的运行日志确认两个官方基础镜像缓存命中，本次发布包为 152 MiB；应用镜像构建及打包耗时 85 秒，SSH 传输、镜像载入、迁移及健康验收阶段合计 27 分钟。2026-12-03 14:19:55（北京时间）输出 `Healthy release: b4f276734ead457d44d8488bf891d285d00d6342`。
+
+| 最终 main CI 阶段 | 结果 | 实际耗时 |
+| --- | --- | --- |
+| 后端 / 前端依赖安装 | 成功 | 3 秒 / 4 秒 |
+| 隔离 MySQL/Redis 启动、迁移 | 成功 | 22 秒 / 1 秒 |
+| 前后端类型检查 | 成功 | 7 秒 |
+| 后端 / 前端 Vitest | 成功 | 1 秒 / 1 秒 |
+| 前端原有回归 / 后端集成 | 成功 | 1 秒 / 8 秒 |
+| Chromium 安装 / Playwright | 成功 | 14 秒 / 106 秒 |
+| 错误注入验证 | 成功 | 11 秒 |
+| 后端 / 前端生产构建 | 成功 | 2 秒 / 14 秒 |
+
+| 服务器验收项目 | 结果 |
+| --- | --- |
+| 四个服务、API 就绪检查和前端版本文件 | 全部 healthy；版本均为首次成功 SHA |
+| 数据库兼容及备份 | `lower_case_table_names=1`；11 个迁移完成；部署前 SQL gzip 备份完整性通过 |
+| 同源访问 | 经本机 SSH 隧道读取 SPA、注册/登录、创建文档、图片上传与读取、WebSocket 握手及真实同步消息均成功 |
+| 全部四个容器删除重建 | 原账号仍能登录、文档正文一致、上传图片逐字节一致；Redis AOF 验证键仍存在 |
+| 回滚脚本实际运行 | 对唯一已成功版本重新应用，backend/web 重建、版本检查及 current 切换流程成功；数据保留。首次没有旧成功版本，**尚未完成跨版本回滚演练** |
+| AI 额度保护 | 真实服务器已登录 AI 请求返回 503；`AI_ENABLED=false`，无真实模型调用 |
+| 网络与配置 | 仅发布 `127.0.0.1:8080`；无数据库/Redis 主机端口；两个真实 env 文件均为 deploy 所有、600 权限；Docker 开机启动已启用 |
+| 资源快照 | 容器重建后空闲内存占用：MySQL 约 125 MiB、backend 36 MiB、Redis 3.4 MiB、web 3.4 MiB；宿主可用内存约 1.2 GiB、磁盘约 39 GiB |
+
+失败运行与成功运行的日志、测试计数及阶段时间均已实际读取；本地取证副本保存在被 Git 忽略的 `.local/deployment`。临时验收脚本未加入测试套件。后续维护时以 `/api/health`、`/version.json`、`/opt/collabmd/current/version` 读取当前版本，不依赖此处首次发布的历史 SHA。
+
+公网隔离核验中，本机网络代理使原始 TCP connect 出现假阳性（连服务器未监听的 65000 端口也会接受连接），该探测不能计为通过。后续 HTTP、MySQL 握手及 Redis PING 均未得到公网服务响应；独立外部 HTTP 请求连接失败；服务器 `ss` 和 Docker `PortBindings` 交叉确认仅 web 发布到 `127.0.0.1:8080`，其余三项 `PortBindings` 均为空。测试套件断言未作任何删减。
+
+早期本地验证使用独立 Compose 项目 `collabmd-deploy-validation`、前缀 `collabmd_deploy_validation` 的卷及随机临时凭据，与真实部署分离。已有 CI 测试标准不变。云端首次发布、持久化及同版本重新应用已完成，跨版本回滚仍需后续第二个成功版本。
 
 ## 服务器首次准备（由维护者操作）
 
@@ -110,7 +151,7 @@ chmod 600 /opt/collabmd/shared/production.env /opt/collabmd/shared/app.env
 | `DEPLOY_SSH_KEY` | 专用 Ed25519 私钥，完整多行，不提交文件 |
 | `DEPLOY_KNOWN_HOSTS` | 经线下核验的 known_hosts 行，非 22 端口使用 `[host]:port` 格式 |
 
-数据库、JWT、AI、SMTP 凭据保存在服务器 shared 文件中，不放进 GitHub 镜像构建参数或镜像。先保持仓库 Actions Variable `CD_ENABLED` 未设置/false。通过受保护 PR 将 CI 和部署配置合并到 main，等待 main 的 Push CI 全部成功。服务器准备好后，设置仓库变量 `CD_ENABLED=true`，从 **main** 手动运行一次 CD。workflow_run 类型工作流必须已在默认分支存在才会自动触发，因此首次使用手动入口。
+数据库、JWT、AI、SMTP 凭据保存在服务器 shared 文件中，不放进 GitHub 镜像构建参数或镜像。重建环境时，先保持仓库 Actions Variable `CD_ENABLED` 未设置/false。通过受保护 PR 将 CI 和部署配置合并到 main，等待 main 的 Push CI 全部成功。服务器准备好后，设置仓库变量 `CD_ENABLED=true`；如需手动触发，从 **main** 运行 CD。workflow_run 工作流必须已在默认分支存在才会自动触发；本次部署已由 main CI 的完成事件自动触发并验证成功。
 
 CD 会再次确认目标 SHA 是 main 最新提交且有成功 Push CI；串行构建、传包和部署。后续 main 的成功 Push CI 将自动触发 CD。若 production 设置了必需审批，则部署还需审批；要无人值守自动发布应在首次验收后自行取消必需审批。CD 配置默认关闭，避免未配置服务器时误连。
 
@@ -146,6 +187,23 @@ bash /opt/collabmd/current/deploy/rollback.sh PREVIOUS_FULL_SHA
 - 生产 AI 默认禁用。启用后仍有既有每分钟 10 次限流、输入 30000 字符上限、输出默认 1024 且最多 4096 token。它们不能代替供应商总预算；需额外在供应商后台设置硬预算或专用额度。模型在客户端取消后可能继续产生上游费用，现有后端尚无完整上游取消保证。
 - Git 历史中的 SMTP 授权码必须由维护者撤销/轮换；当前文件去掉明文不代表旧码失效。
 - 不购买域名、不开放公网明文 HTTP。当前没有 HTTPS，仅适用于 SSH 隧道内的受限验证；公开访问前需另行处理 TLS 与注册/登录滥用防护。
-- 真实首次部署、服务器资源实测、镜像离线传输和回滚演练，需按实际运行继续记录。原 ubuntu 密码曾在维护者提供的截图中暴露，应在确认密钥登录后由维护者更换；本任务不擅自重置现有登录密码。首次 SSH 主机密钥采用初次连接登记，并从已认证服务器读取比对，尚非通过独立控制台渠道核验。
+- 首次部署没有旧成功版本，跨版本回滚演练待第二次成功发布后完成；同版本重新应用已验证。跨境 SSH 传输仍较慢，本次缓存后传包及部署约 27 分钟；基础镜像 digest 改变或新机器无缓存时包会增大，需观察传输进度和磁盘保留量。
+- 原 ubuntu 密码曾在维护者提供的截图中暴露，应在确认密钥登录后由维护者更换；本任务不擅自重置现有登录密码。首次 SSH 主机密钥采用初次连接登记，并从已认证服务器读取比对，尚非通过独立控制台渠道核验。未修改腾讯云防火墙；长期 SSH 来源限制需结合 GitHub runner 动态地址安排。
+
+## 本地维护命令
+
+完整测试依赖、独立测试数据库和本地命令见 [testing-and-ci.md](testing-and-ci.md)。以下构建命令不需要生产凭据：
+
+```powershell
+npm run typecheck --prefix backend
+npm run typecheck --prefix frontend
+npm run build --prefix backend
+npm run build --prefix frontend
+$releaseSha = (git rev-parse HEAD).Trim()
+docker build --build-arg "APP_VERSION=$releaseSha" -t "collabmd-backend:$releaseSha" -f backend/Dockerfile .
+docker build --build-arg "APP_VERSION=$releaseSha" -t "collabmd-web:$releaseSha" -f frontend/Dockerfile .
+```
+
+后续发布步骤：提交 PR → 等待现有质量门禁全部通过 → 合入 main → 等待 main Push CI 成功 → 自动 CD 构建、SSH 传输、备份和迁移 → 核对健康及版本。无需在服务器执行 `docker pull` 或本地编译。出现异常先保留 Actions 日志与数据库备份；只有目标 release 已成功且 schema 向后兼容时才执行应用回滚。
 
 参考：[Compose 就绪依赖](https://docs.docker.com/compose/how-tos/startup-order/)、[GitHub workflow_run](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)、[Prisma baseline 概念](https://www.prisma.io/docs/orm/prisma-migrate/workflows/baselining)；本项目继续使用 Prisma 5.22，不照搬新主版本命令。
