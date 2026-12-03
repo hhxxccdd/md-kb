@@ -7,6 +7,19 @@ import { handleMarkdownQualityCheck } from "./markdownQuality";
 const aiRouter = Router()
 
 aiRouter.use(authMiddleware)
+aiRouter.use((req, res, next) => {
+  if (process.env.AI_ENABLED === 'false' ||
+      (process.env.NODE_ENV === 'production' && process.env.AI_ENABLED !== 'true')) {
+    res.status(503).json({ code: 90002, msg: 'AI 服务尚未启用' });
+    return;
+  }
+  const content = req.body?.params?.content ?? req.body?.content;
+  if (typeof content === 'string' && content.length > 30000) {
+    res.status(400).json({ code: 10001, msg: 'AI 输入不能超过 30000 个字符' });
+    return;
+  }
+  next();
+});
 
 // 1. Ai润色
 aiRouter.post('/polish', aiRateLimiter,(req,res) => handleAIStream(req,res,"polish"))

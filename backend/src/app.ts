@@ -9,6 +9,8 @@ import userRouter from './modules/user/controller';
 import { globalErrorHandler } from './middleware/errorMiddleware';
 import { setupCollabServer } from './modules/collab/server';
 import { flushAllSaves } from "./modules/collab/persistence";
+import prisma from './utils/prisma';
+import { redis } from './modules/user/config';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -22,6 +24,14 @@ app.use(cors({
 }));
 
 app.use(express.json());
+app.get('/api/health', async (_req, res) => {
+  try {
+    await Promise.all([prisma.$queryRaw`SELECT 1`, redis.ping()]);
+    res.json({ status: 'ok', version: process.env.APP_VERSION || 'development' });
+  } catch {
+    res.status(503).json({ status: 'unavailable' });
+  }
+});
 app.use('/uploads', express.static(uploadsRoot))
 
 

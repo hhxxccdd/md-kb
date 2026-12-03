@@ -1,0 +1,82 @@
+name: CD
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+jobs:
+  release:
+    if: >-
+      vars.CD_ENABLED == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - name: Resolve trusted main revision and require successful CI
+        id: revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ github.event.workflow_run.head_sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          main=$(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/main --jq .object.sha)
+          sha=${CANDIDATE:-$main}
+          [[ "$sha" == "$main" && "$sha" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$GITHUB_REF" == refs/heads/main || "$EVENT_NAME" == workflow_run ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&status=success" --jq '.workflow_runs | length' | grep -Eq '^[1-9][0-9]*$'
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.revision.outputs.sha }}
+      - name: Build app images and bundle all runtime images
+        env:
+          VERSION: ${{ steps.revision.outputs.sha }}
+        run: |
+          set -euo pipefail
+          docker build --build-arg APP_VERSION="$VERSION" -t collabmd-backend:$VERSION -f backend/Dockerfile .
+          docker build --build-arg APP_VERSION="$VERSION" -t collabmd-web:$VERSION -f frontend/Dockerfile .
+          docker pull mysql:8.0
+          docker pull redis:7-alpine
+          docker tag mysql:8.0 collabmd-mysql:$VERSION
+          docker tag redis:7-alpine collabmd-redis:$VERSION
+          mkdir bundle
+          docker save collabmd-backend:$VERSION collabmd-web:$VERSION collabmd-mysql:$VERSION collabmd-redis:$VERSION | gzip > bundle/images.tar.gz
+          cp compose.prod.yml bundle/
+          cp -r deploy bundle/
+          tar -czf release.tar.gz -C bundle .
+      - name: Configure pinned SSH identity
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+      - name: Transfer and deploy without registry access on server
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          VERSION: ${{ steps.revision.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9.-]+$ && "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ && "$DEPLOY_PORT" =~ ^[0-9]+$ ]]
+          [[ $(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/main --jq .object.sha) == "$VERSION" ]]
+          ssh -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" 'set -eu; test "$(uname -m)" = x86_64; command -v docker python3 curl flock gzip tar; test -w /opt/collabmd/incoming; docker compose version'
+          scp -P "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes release.tar.gz "$DEPLOY_USER@$DEPLOY_HOST:/opt/collabmd/incoming/$VERSION.tar.gz"
+          ssh -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "set -eu; mkdir -p /opt/collabmd/releases/$VERSION; tar -xzf /opt/collabmd/incoming/$VERSION.tar.gz -C /opt/collabmd/releases/$VERSION; bash /opt/collabmd/releases/$VERSION/deploy/deploy.sh $VERSION; rm /opt/collabmd/incoming/$VERSION.tar.gz"
+      - name: Remove runner SSH key
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519

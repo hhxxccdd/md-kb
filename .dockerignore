@@ -1,0 +1,14 @@
+.git
+**/node_modules
+**/dist
+**/.local
+**/.env*
+**/app.env
+**/production.env
+**/*.key
+**/test-results
+**/playwright-report
+**/stats.html
+**/*.log
+backend/src/uploads
+docs

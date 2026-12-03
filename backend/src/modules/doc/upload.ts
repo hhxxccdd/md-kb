@@ -51,7 +51,8 @@ router.post('/image', upload.single('image'), (req: Request, res: Response) => {
       if(!req.file)  throwBusinessError('上传图片不能为空')
     
       const dateDir = new Date().toISOString().split('T')[0]
-      const imageUrl = `http://localhost:3000/uploads/${dateDir}/${req.file?.filename}` 
+      const origin = process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3000'
+      const imageUrl = `${origin}/uploads/${dateDir}/${req.file?.filename}`
     
       success(res,{url:imageUrl})
 
