@@ -17,3 +17,4 @@ app.env
 production.env
 *.key
 release.tar.gz
+public.env

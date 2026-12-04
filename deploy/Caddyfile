@@ -1,0 +1,17 @@
+{
+	# Browsers omit SNI for IP URLs; use the public IP rather than Docker's IP.
+	default_sni {$PUBLIC_IP}
+}
+
+https://{$PUBLIC_IP} {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+		}
+	}
+	# Caddy handles HTTP redirects, WebSocket upgrades and automatic renewal.
+	# Access logging is disabled by default, keeping WS query tokens out of logs.
+	# SSE is flushed immediately by content type; preserve cancellation propagation.
+	reverse_proxy web:80
+}

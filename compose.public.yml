@@ -1,0 +1,30 @@
+# Opt-in overlay. deploy/runtime.sh enables it only when shared/public.env exists.
+services:
+  edge:
+    image: collabmd-edge:${APP_VERSION:?Set APP_VERSION}
+    pull_policy: never
+    environment:
+      PUBLIC_IP: ${PUBLIC_IP:?Set PUBLIC_IP in shared/public.env}
+    ports:
+      - '${PUBLIC_BIND_IP:-0.0.0.0}:${PUBLIC_HTTP_PORT:-80}:80'
+      - '${PUBLIC_BIND_IP:-0.0.0.0}:${PUBLIC_HTTPS_PORT:-443}:443'
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls_data:/data
+      - tls_config:/config
+    mem_limit: 128m
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: '10m', max-file: '3' }
+    depends_on:
+      web: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:2019/config/']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+volumes:
+  tls_data: { name: '${DATA_PREFIX:-collabmd}_tls_data' }
+  tls_config: { name: '${DATA_PREFIX:-collabmd}_tls_config' }
