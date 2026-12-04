@@ -158,27 +158,34 @@ const parseMarkdown = (text: string) => {
 
 
 const handleUploadImg = async (files: File[], callBack: (urls: string[]) => void) => {
-    const file = files[0]
-    if (!file) {
-        alert('请选择有效的图片文件')
+    if (!files.length) {
+        ElMessage.warning('请选择有效的图片文件')
         return
     }
-    const formData = new FormData()
-    formData.append('image', file)
-    try {
-        // 发送请求
-        const res = await uploadImage(formData)
-        // 打印返回结果，排查问题
-        const imageUrl = res.data.url
-        // 传给编辑器，显示图片（直接传递字符串数组）
-        callBack([imageUrl]);
-    } catch (error) {
-        // 捕获错误，提示用户
-        alert('图片上传失败！')
-        console.error('上传报错：', error)
-        // 失败必须调用空回调，防止编辑器卡住
-        callBack([])
+    if (files.some(file => !/\.(jpe?g|png|gif|webp)$/i.test(file.name) ||
+        !/^image\/(jpeg|png|gif|webp)$/i.test(file.type))) {
+        ElMessage.warning('仅支持 JPG/PNG/GIF/WEBP 格式图片')
+        return
     }
+    if (files.some(file => file.size > 5 * 1024 * 1024)) {
+        ElMessage.warning('图片大小不能超过 5 MB')
+        return
+    }
+
+    const urls: string[] = []
+    for (const file of files) {
+        const formData = new FormData()
+        formData.append('image', file)
+        try {
+            const res = await uploadImage(formData)
+            urls.push(res.data.url)
+        } catch {
+            // 请求层统一显示 Element Plus 错误；保留已上传成功的图片。
+            break
+        }
+    }
+    // 空数组会触发编辑器插入空内容并产生负数选区，导致重试失效。
+    if (urls.length) callBack(urls)
 }
 
 // 防抖

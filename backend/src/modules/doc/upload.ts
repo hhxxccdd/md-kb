@@ -5,6 +5,7 @@ import path from 'path'
 import fs from 'fs'
 import { success } from '../../utils/response'
 import { authMiddleware } from '../user/middleware'
+import { ApiCode } from '../../utils/types/response'
 
 const router: Router = express.Router()
 const uploadsRoot = path.join(process.cwd(), 'src', 'uploads')
@@ -17,10 +18,7 @@ const storage = multer.diskStorage({
         const dateDir = new Date().toISOString().split('T')[0]
         const uploadpath = path.join(uploadsRoot, dateDir)
 
-        if (!fs.existsSync(uploadpath)) {
-            fs.mkdirSync(uploadpath, { recursive: true })
-        }
-        cb(null, uploadpath)
+        fs.mkdir(uploadpath, { recursive: true }, err => cb(err, uploadpath))
     },
     filename: (req, file, cb) => {
         const uniqueName = Date.now() + '-' + Math.round(Math.random() * 1e9) + path.extname(file.originalname)
@@ -30,11 +28,14 @@ const storage = multer.diskStorage({
 
 //图片格式校验
 const fileFilter = (req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
-    const allowExts = /jpg|jpeg|png|gif|webp/
-    const extName = allowExts.test(path.extname(file.originalname).toLocaleLowerCase())
-    const mimeType = allowExts.test(file.mimetype)
+    const extName = /^\.(jpe?g|png|gif|webp)$/i.test(path.extname(file.originalname))
+    const mimeType = /^image\/(jpeg|png|gif|webp)$/i.test(file.mimetype)
 
-    extName && mimeType ? cb(null, true) : cb(throwBusinessError('仅支持 JPG/PNG/GIF/WEBP 格式图片'))
+    if (extName && mimeType) return cb(null, true)
+    // Multer 在异步解析 multipart 时调用此函数，必须通过回调传递错误。
+    cb(Object.assign(new Error('仅支持 JPG/PNG/GIF/WEBP 格式图片'), {
+        errorCode: 'BUSINESS', statusCode: 400, code: ApiCode.InvalidParams,
+    }))
 }
 
 const upload = multer({
@@ -43,16 +44,14 @@ const upload = multer({
     fileFilter
 })
 
-router.use(authMiddleware)
-
 //上传核心
 router.post('/image', upload.single('image'), (req: Request, res: Response) => {
 
-      if(!req.file)  throwBusinessError('上传图片不能为空')
+      if(!req.file) return throwBusinessError('上传图片不能为空')
     
-      const dateDir = new Date().toISOString().split('T')[0]
-      const origin = process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3000'
-      const imageUrl = `${origin}/uploads/${dateDir}/${req.file?.filename}`
+      const relativePath = path.relative(uploadsRoot, req.file.path).split(path.sep).join('/')
+      const origin = process.env.NODE_ENV === 'production' ? '' : `${req.protocol}://${req.get('host')}`
+      const imageUrl = `${origin}/uploads/${relativePath}`
     
       success(res,{url:imageUrl})
 

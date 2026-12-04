@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { Prisma } from '@prisma/client';
 import { ApiResponse, ApiCode } from '../utils/types/response';
 import { AppError } from '../utils/types/error';
+import { MulterError } from 'multer';
 
 export const globalErrorHandler = (
   err: Error | AppError,
@@ -13,7 +14,11 @@ export const globalErrorHandler = (
   let code: number = ApiCode.InternalError;
   let message = '服务器内部错误';
 
-  if ('errorCode' in err) {
+  if (err instanceof MulterError) {
+    statusCode = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    code = ApiCode.InvalidParams;
+    message = err.code === 'LIMIT_FILE_SIZE' ? '图片大小不能超过 5 MB' : '图片上传参数不正确';
+  } else if ('errorCode' in err) {
     const appErr = err as AppError;
     statusCode = appErr.statusCode;
     message = appErr.message;

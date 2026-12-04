@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { unlink } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { test as base, expect, type Page, type BrowserContext } from '@playwright/test';
 import type { EditorView } from '@codemirror/view';
 
@@ -15,6 +17,8 @@ const test = base.extend<{ people: { owner: Page; peer: Page; contexts: BrowserC
     const contexts: BrowserContext[] = [];
     const users: number[] = [];
     const pages: Page[] = [];
+    const uploads: Promise<void>[] = [];
+    const uploadedFiles = new Set<string>();
     try {
       for (const role of ['owner', 'peer']) {
         const name = `e2e-${role}-${randomUUID()}`;
@@ -27,6 +31,16 @@ const test = base.extend<{ people: { owner: Page; peer: Page; contexts: BrowserC
         // Keep the suite independent of third-party avatar/CDN availability.
         await context.route(/https:\/\//, (route) => route.abort());
         const page = await context.newPage();
+        page.on('response', (response) => {
+          if (response.url() !== `${api}/upload/image` || !response.ok()) return;
+          uploads.push(response.json().then((body) => {
+            const pathname = new URL(body.data.url, api).pathname;
+            if (!/^\/uploads\/\d{4}-\d{2}-\d{2}\/\d+-\d+\.(png|jpg)$/.test(pathname)) {
+              throw new Error('Unexpected test upload path');
+            }
+            uploadedFiles.add(resolve('../backend/src', pathname.slice(1)));
+          }));
+        });
         pages.push(page);
         await page.goto('/login');
         await page.getByPlaceholder('请输入用户名', { exact: true }).fill(name);
@@ -40,6 +54,8 @@ const test = base.extend<{ people: { owner: Page; peer: Page; contexts: BrowserC
       await use({ owner: pages[0]!, peer: pages[1]!, contexts });
     } finally {
       await Promise.all(contexts.map((context) => context.close()));
+      await Promise.all(uploads);
+      await Promise.all([...uploadedFiles].map((filename) => unlink(filename)));
       // Only this fixture's rows; no database reset, global truncation or shared accounts.
       const documents = await prisma.document.findMany({ where: { owner_user_id: { in: users } }, select: { id: true } });
       const ids = documents.map((doc: { id: number }) => doc.id);
@@ -102,6 +118,71 @@ test('login, create, edit, save and reload from the real database', async ({ peo
   await saved(owner);
   await owner.reload();
   await expect.poll(() => content(owner)).toBe(original + '保存后的追加内容。');
+});
+
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLl8AAAAASUVORK5CYII=', 'base64');
+const imageInput = (page: Page) => page.locator('input[type=file][multiple]');
+
+test('editor uploads every selected image, displays it and preserves URLs after reload', async ({ people: { owner } }) => {
+  await create(owner);
+  const dialogs: string[] = [];
+  owner.on('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.dismiss(); });
+  await imageInput(owner).setInputFiles([
+    { name: 'first.png', mimeType: 'image/png', buffer: png },
+    { name: 'second.png', mimeType: 'image/png', buffer: png },
+  ]);
+  await expect.poll(async () => (await content(owner)).match(/\/uploads\//g)?.length).toBe(2);
+  const markdown = await content(owner);
+  const images = owner.locator('.md-editor-preview img');
+  await expect(images).toHaveCount(2);
+  await expect.poll(() => images.evaluateAll((elements) => elements.every((element) => (element as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  await saved(owner);
+  await owner.reload();
+  await expect.poll(() => content(owner)).toBe(markdown);
+  await expect.poll(() => images.evaluateAll((elements) => elements.length === 2 && elements.every((element) => (element as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  expect(dialogs).toEqual([]);
+});
+
+test('upload validation and server failures use a single Element message and allow retry', async ({ people: { owner } }) => {
+  await create(owner);
+  const dialogs: string[] = [];
+  owner.on('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.dismiss(); });
+  let requests = 0;
+  owner.on('request', (request) => { if (request.url() === `${api}/upload/image`) requests++; });
+  const tooLarge = Buffer.alloc(5 * 1024 * 1024 + 1);
+  await imageInput(owner).setInputFiles({ name: 'large.png', mimeType: 'image/png', buffer: tooLarge });
+  await expect(owner.locator('.el-message')).toHaveText('图片大小不能超过 5 MB');
+  await expect(owner.locator('.el-message')).toBeHidden();
+  await imageInput(owner).setInputFiles({ name: 'invalid.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg/>') });
+  await expect(owner.locator('.el-message')).toHaveText('仅支持 JPG/PNG/GIF/WEBP 格式图片');
+  expect(requests).toBe(0);
+  await expect(owner.locator('.el-message')).toBeHidden();
+
+  // Bypass client validation to exercise the real Multer route and error handler.
+  const token = await owner.evaluate(() => localStorage.getItem('accessToken'));
+  for (const [name, mimeType, buffer, status, message] of [
+    ['large.png', 'image/png', tooLarge, 413, '图片大小不能超过 5 MB'],
+    ['invalid.svg', 'image/svg+xml', Buffer.from('<svg/>'), 400, '仅支持 JPG/PNG/GIF/WEBP 格式图片'],
+  ] as const) {
+    const response = await owner.request.post(`${api}/upload/image`, {
+      headers: { Authorization: `Bearer ${token}` },
+      multipart: { image: { name, mimeType, buffer } },
+    });
+    expect(response.status()).toBe(status);
+    expect((await response.json()).msg).toBe(message);
+  }
+
+  await owner.route(`${api}/upload/image`, (route) => route.fulfill({
+    status: 500, contentType: 'application/json', body: JSON.stringify({ code: 90000, msg: '上传服务暂不可用，请稍后重试' }),
+  }));
+  await imageInput(owner).setInputFiles({ name: 'retry.png', mimeType: 'image/png', buffer: png });
+  await expect(owner.locator('.el-message')).toHaveText('上传服务暂不可用，请稍后重试');
+  await expect(owner.locator('.el-message')).toHaveCount(1);
+  expect(dialogs).toEqual([]);
+  expect(await content(owner)).toBe(original);
+  await owner.unroute(`${api}/upload/image`);
+  await imageInput(owner).setInputFiles({ name: 'retry.png', mimeType: 'image/png', buffer: png });
+  await expect.poll(async () => (await content(owner)).includes('/uploads/')).toBe(true);
 });
 
 test('two isolated browser contexts synchronize edits in both directions and persist them', async ({ people: { owner, peer } }) => {
