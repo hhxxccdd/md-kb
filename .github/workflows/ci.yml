@@ -31,6 +31,10 @@ jobs:
         run: npm ci --prefix backend
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
+      - name: Audit production dependencies
+        run: |
+          npm audit --omit=dev --audit-level=high --prefix backend
+          npm audit --omit=dev --audit-level=high --prefix frontend
       - name: Generate Prisma client
         run: npm exec --prefix backend -- prisma generate --schema backend/prisma/schema.prisma
       - name: Start isolated MySQL and Redis

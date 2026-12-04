@@ -59,11 +59,14 @@ jobs:
           ssh -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" 'docker version >/dev/null'
           docker build --build-arg APP_VERSION="$VERSION" -t collabmd-backend:$VERSION -f backend/Dockerfile .
           docker build --build-arg APP_VERSION="$VERSION" -t collabmd-web:$VERSION -f frontend/Dockerfile .
-          docker pull mysql:8.0
-          docker pull redis:7-alpine
           images=(collabmd-backend:$VERSION collabmd-web:$VERSION)
-          for service in mysql redis; do
-            if [[ $service == mysql ]]; then source=mysql:8.0; else source=redis:7-alpine; fi
+          for service in mysql redis edge; do
+            case "$service" in
+              mysql) source=mysql:8.0 ;;
+              redis) source=redis:7-alpine ;;
+              edge) source=caddy:2-alpine ;;
+            esac
+            docker pull "$source"
             digest=$(docker image inspect "$source" --format '{{index .RepoDigests 0}}')
             digest=${digest##*@sha256:}
             [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
@@ -71,7 +74,7 @@ jobs:
             docker tag "$source" "$cache"
             docker tag "$source" "collabmd-$service:$VERSION"
             # Digest-named cache tags survive docker save/load across Docker image stores.
-            # Retagging a cached image never restarts or upgrades the running database/cache.
+            # Retagging only stages image metadata; deploy.sh changes running services.
             if ssh -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "docker image inspect '$cache' >/dev/null 2>&1 && docker tag '$cache' collabmd-$service:$VERSION"; then
               echo "Reuse cached $service image: $digest"
             else
@@ -80,7 +83,7 @@ jobs:
           done
           mkdir bundle
           docker save "${images[@]}" | gzip > bundle/images.tar.gz
-          cp compose.prod.yml bundle/
+          cp compose.prod.yml compose.public.yml bundle/
           cp -r deploy bundle/
           tar -czf release.tar.gz -C bundle .
           du -h release.tar.gz
