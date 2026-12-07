@@ -41,14 +41,17 @@ export interface AIRequestOptions {
     onChunk: (chunk:AIStreamChunk) => void
 }
 
+export interface AIOverlayAnchor {
+    top: number
+    bottom: number
+    left: number
+}
+
 export interface AISelectionHint {
     text:string
     from:number
     to:number
-    position:{
-        top:number
-        left:number
-    }
+    position: AIOverlayAnchor
 }
 
 export interface AIReviewSession {
@@ -62,9 +65,6 @@ export interface AIReviewSession {
    
     from:number
     to:number
-    position: {
-        top:number
-        left:number
-    }
+    position: AIOverlayAnchor
     targetLanguage?:string
 }

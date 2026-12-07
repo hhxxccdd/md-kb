@@ -11,6 +11,7 @@ import documents from "../src/modules/doc/controller";
 import { createDocument } from "../src/modules/doc/service";
 import folders from "../src/modules/folder/controller";
 import { redis } from "../src/modules/user/config";
+import accountRoutes from "../src/modules/user/controller";
 import { generateTokenPair } from "../src/modules/user/service";
 import prisma from "../src/utils/prisma";
 import { ApiCode } from "../src/utils/types/response";
@@ -25,7 +26,7 @@ function signal() {
   return { send, received };
 }
 
-test("private folders through authenticated HTTP and MySQL", async (t) => {
+test("personal documents and folders through authenticated HTTP and MySQL", async (t) => {
   const database = new URL(process.env.DATABASE_URL!);
   assert.equal(process.env.NODE_ENV, "test");
   assert.ok(["localhost", "127.0.0.1"].includes(database.hostname) && database.pathname.endsWith("_test"));
@@ -35,6 +36,7 @@ test("private folders through authenticated HTTP and MySQL", async (t) => {
   app.use(express.json());
   app.use("/api/doc", documents);
   app.use("/api/folders", folders);
+  app.use("/api/user", accountRoutes);
   app.use(globalErrorHandler);
   const server = app.listen(0, "127.0.0.1");
 
@@ -93,6 +95,43 @@ test("private folders through authenticated HTTP and MySQL", async (t) => {
     ({ access, method: "PUT", body: { folder_id: folderId } });
   const listIds = async (path: string, access = owner.access) =>
     (await ok<{ id: number }[]>(path, { access })).map(({ id }) => id).sort((a, b) => a - b);
+
+  await t.test("validate email at every email entry point", async () => {
+    const username = "invalid-email-" + randomUUID();
+    for (const path of ["/user/register", "/user/sendEmailCode", "/user/emailLogin"]) {
+      for (const email of [undefined, 123, "a@example", "a..b@example.test", "a@-example.test",
+        "a@" + "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(63)]) {
+        const result = await call(path, { method: "POST", body: { username, password: "test-password", email } });
+        assert.equal(result.status, 400);
+        assert.equal(result.body.msg, "请输入有效的邮箱地址");
+      }
+    }
+    assert.equal(await prisma.user.count({ where: { username } }), 0);
+  });
+
+  await t.test("registration creates exactly one private, unfiled guide for its owner", async () => {
+    const username = "guide-test-" + randomUUID();
+    const password = randomUUID();
+    const normalizedEmail = username + "+new@example.test";
+    const registered = await ok<{ user: { id: number; email: string }; accessToken: string }>("/user/register", {
+      method: "POST", body: { username, password, email: "  " + username + "+new@EXAMPLE.TEST  " },
+    });
+    users.push(registered.user.id);
+    assert.equal(registered.user.email, normalizedEmail);
+    const { accessToken: access } = registered;
+    const owned = await ok<{ id: number; title: string; is_shared: boolean }[]>("/doc/owned", { access });
+    assert.equal(owned.length, 1);
+    const [guide] = owned;
+    assert.equal(guide.title, "欢迎使用 CollabMD");
+    assert.equal(guide.is_shared, false);
+    assert.deepEqual(await listIds("/doc/owned?unfiled=true", access), [guide.id]);
+    const path = "/doc/" + guide.id;
+    assert.match((await ok<{ content: string }>(path, { access })).content, /## 整理和查找文档/);
+    assert.equal((await call(path, { access: peer.access })).status, 404);
+
+    const login = await ok<{ accessToken: string }>("/user/login", { method: "POST", body: { username, password } });
+    assert.deepEqual(await listIds("/doc/owned", login.accessToken), [guide.id]);
+  });
 
   await t.test("names are scoped to the owner and duplicates are rejected by MySQL", async () => {
     const folder = await create("  研究📚  ");

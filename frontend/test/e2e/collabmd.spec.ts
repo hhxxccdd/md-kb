@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { unlink } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { test as base, expect, type Page, type BrowserContext } from '@playwright/test';
+import { test as base, expect, type Page, type BrowserContext, type Locator } from '@playwright/test';
 import type { EditorView } from '@codemirror/view';
 
 const require = createRequire(import.meta.url);
@@ -11,6 +11,7 @@ const prisma = new PrismaClient();
 const api = 'http://localhost:13000/api';
 const original = '这是一段需要润色的原始测试正文，用于验证多人协作和人工采纳。';
 const candidate = 'AI 候选稿：这是一段经过润色的测试正文。';
+const welcomeTitle = '欢迎使用 CollabMD';
 
 const test = base.extend<{ people: { owner: Page; peer: Page; contexts: BrowserContext[] } }>({
   people: async ({ browser, request }, use) => {
@@ -149,6 +150,15 @@ test('login, create, edit, save and reload from the real database', async ({ peo
   await expect.poll(() => content(owner)).toBe(original + '保存后的追加内容。');
 });
 
+test('a new account can open its guide from My Documents', async ({ people: { owner } }) => {
+  await expect(owner.getByRole('heading', { name: '我的全部' })).toBeVisible();
+  const guide = documentCard(owner, welcomeTitle);
+  await expect(guide).toHaveCount(1);
+  await expect(guide.getByText('私有', { exact: true })).toBeVisible();
+  await guide.getByRole('button', { name: '编辑' }).click();
+  await expect.poll(() => content(owner)).toContain('## 整理和查找文档');
+});
+
 test('personal folders retain documents through rename, refresh, cancel and delete', async ({ people: { owner } }) => {
   await create(owner);
   await owner.goto('/admin');
@@ -170,7 +180,8 @@ test('personal folders retain documents through rename, refresh, cancel and dele
     .getByRole('button', { name: '未分类', exact: true });
   await unfiled.click();
   await fileDocument(owner, original, '未分类');
-  await expect(owner.getByText('没有未分类的文档')).toBeVisible();
+  await expect(documentCard(owner, original)).toHaveCount(0);
+  await expect(documentCard(owner, welcomeTitle)).toBeVisible();
   await owner.reload();
   await folder.click();
   await expect(documentCard(owner, original)).toBeVisible();
@@ -376,6 +387,40 @@ test('AI streams a private candidate and synchronizes only after adoption', asyn
   await expect.poll(() => content(owner)).toBe(candidate);
   await expect.poll(() => content(peer)).toBe(candidate);
   await saved(owner);
+});
+
+test('a long selection keeps the AI controls inside a narrow viewport', async ({ people: { owner } }) => {
+  await create(owner);
+  const longDocument = Array.from({ length: 120 }, (_, index) =>
+    `第 ${index + 1} 行：${original}`).join('\n');
+  await write(owner, longDocument);
+  await saved(owner);
+  await owner.setViewportSize({ width: 390, height: 520 });
+  await input(owner).press('ControlOrMeta+Home');
+  await owner.keyboard.press('ControlOrMeta+Shift+End');
+  await expect.poll(() => owner.locator('.cm-scroller').evaluate((node) => node.scrollTop)).toBeGreaterThan(520);
+
+  async function expectInsideViewport(controls: Locator) {
+    await expect(controls).toBeVisible();
+    await expect.poll(() => controls.evaluate((node) => {
+      const rect = node.getBoundingClientRect();
+      return rect.top >= 0 && rect.left >= 0
+        && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight;
+    })).toBe(true);
+  }
+
+  await expectInsideViewport(owner.locator('.ai-inline-hint'));
+  await owner.getByRole('button', { name: '翻译', exact: true }).click();
+  const menu = owner.locator('.ai-language-menu');
+  await expectInsideViewport(menu);
+  await menu.getByRole('button', { name: '英语', exact: true }).click();
+  await expect(owner.locator('.cm-ai-diff-added').first()).toContainText('AI 候选');
+  const review = owner.locator('.ai-review-toolbar');
+  await expectInsideViewport(review);
+  await finishAI(owner);
+  await expectInsideViewport(review);
+  await review.getByRole('button', { name: '忽略', exact: true }).click();
+  expect(await content(owner)).toBe(longDocument);
 });
 
 test('ignoring a streaming candidate cancels the browser request and preserves the document', async ({ people: { owner } }) => {

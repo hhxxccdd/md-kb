@@ -13,6 +13,9 @@ import { success } from "../../utils/response";
 import { sendEmailCode, emailLogin } from "./client";
 import { ApiCode } from "../../utils/types/response";
 import { authMiddleware } from "./middleware";
+import { requireEmailAddress } from "./emailAddress";
+import { createDocumentInTransaction } from "../doc/service";
+import { WELCOME_CONTENT, WELCOME_TITLE } from "../doc/welcomeDocument";
 
 const userRouter = Router();
 
@@ -20,7 +23,8 @@ const userRouter = Router();
 userRouter.post(
   "/register",
   asyncHandler(async (req: Request, res: Response) => {
-    const { username, email, password } = req.body;
+    const email = requireEmailAddress(req.body?.email);
+    const { username, password } = req.body;
 
     const existUser = await prisma.user.findUnique({
       where: { username },
@@ -39,19 +43,24 @@ userRouter.post(
 
     const hashPwd = await hashPassword(password);
 
-    const createdUser = await prisma.user.create({
-      data: {
-        username,
-        email,
-        password_hash: hashPwd,
-        last_login_at: new Date(),
-      },
-    });
-
-    const avatar = getUserAvatar(createdUser.id);
-    const user = await prisma.user.update({
-      where: { id: createdUser.id },
-      data: { avatar },
+    const user = await prisma.$transaction(async (tx) => {
+      const createdUser = await tx.user.create({
+        data: {
+          username,
+          email,
+          password_hash: hashPwd,
+          last_login_at: new Date(),
+        },
+      });
+      await createDocumentInTransaction(tx, {
+        userId: createdUser.id,
+        title: WELCOME_TITLE,
+        content: WELCOME_CONTENT,
+      });
+      return tx.user.update({
+        where: { id: createdUser.id },
+        data: { avatar: getUserAvatar(createdUser.id) },
+      });
     });
 
     const tokens = await generateTokenPair(user.id);
@@ -74,7 +83,7 @@ userRouter.post(
 userRouter.post(
   "/sendEmailCode",
   asyncHandler(async (req, res) => {
-    const { email } = req.body;
+    const email = requireEmailAddress(req.body?.email);
 
     const existEmail = await prisma.user.findUnique({
       where: { email },
@@ -94,7 +103,8 @@ userRouter.post(
 userRouter.post(
   "/emailLogin",
   asyncHandler(async (req, res) => {
-    const { email, code } = req.body;
+    const email = requireEmailAddress(req.body?.email);
+    const { code } = req.body;
     const data = await emailLogin({ email, code });
     success(res, data, "登录成功");
   }),

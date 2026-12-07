@@ -3,6 +3,7 @@
     <Transition name="ai-language">
       <div
         v-if="visible"
+        ref="overlay"
         class="ai-language-menu"
         :style="positionStyle"
         @mousedown.prevent
@@ -32,12 +33,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { ref } from 'vue'
 import { TRANSLATION_LANGUAGES } from '../config/aiFeatures'
+import { useAIOverlayPosition } from '../composables/useAIOverlayPosition'
+import type { AIOverlayAnchor } from '../types/ai'
 
 const props = defineProps<{
   visible: boolean
-  position: { top: number; left: number } | undefined
+  position: AIOverlayAnchor | undefined
 }>()
 
 const emit = defineEmits<{
@@ -45,14 +48,8 @@ const emit = defineEmits<{
   close: []
 }>()
 
-const positionStyle = computed(() => {
-  if (!props.position) return {}
-
-  return {
-    top: `${Math.max(8, props.position.top + 16)}px`,
-    left: `${Math.max(8, props.position.left)}px`,
-  }
-})
+const overlay = ref<HTMLElement | null>(null)
+const positionStyle = useAIOverlayPosition(overlay, () => props.position, 'below')
 </script>
 
 <style scoped>
@@ -60,7 +57,8 @@ const positionStyle = computed(() => {
   position: fixed;
   z-index: 1001;
   display: grid;
-  min-width: 144px;
+  width: 144px;
+  overflow: auto;
   padding: 8px;
   border: 1px solid #dbeafe;
   border-radius: 8px;

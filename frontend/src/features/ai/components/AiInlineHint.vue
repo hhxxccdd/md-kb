@@ -1,7 +1,7 @@
 <template>
      <Teleport to="body">
         <Transition name="ai-hint">
-             <div v-if="hint" class="ai-inline-hint" :style="positionStyle" @mousedown.prevent>
+             <div v-if="hint" ref="overlay" class="ai-inline-hint" :style="positionStyle" @mousedown.prevent>
 
                   <span class="ai-inline-hint-label">✨ AI</span>
 
@@ -16,8 +16,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { ref } from 'vue';
 import type { AIActionType,AISelectionHint } from '../types/ai';
+import { useAIOverlayPosition } from '../composables/useAIOverlayPosition';
 
 
 const props = defineProps<{
@@ -29,33 +30,26 @@ const emit = defineEmits<{
     dismiss:[]
 }>()
 
-const positionStyle = computed(() => {
-    if(!props.hint)  return {}
-
-    const maxLeft = window.innerWidth - 200
-
-    return {
-        top: `${props.hint.position.top}px`,
-        left:`${Math.max(8,Math.min(props.hint.position.left,maxLeft))}px`
-    }
-})
+const overlay = ref<HTMLElement | null>(null)
+const positionStyle = useAIOverlayPosition(overlay, () => props.hint?.position, 'above')
 
 </script>
 
 <style scoped>
 .ai-inline-hint {
   position: fixed;
+  width: max-content;
   z-index: 1000;
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
-  max-width: calc(100vw - 16px);
+  overflow: auto;
   padding: 6px 8px;
   border: 1px solid #dbeafe;
   border-radius: 8px;
   background: #ffffff;
   box-shadow: 0 6px 18px rgb(15 23 42 / 14%);
-  transform: translateY(-100%);
 }
 
 .ai-inline-hint-label {
@@ -101,7 +95,7 @@ const positionStyle = computed(() => {
 .ai-hint-enter-from,
 .ai-hint-leave-to {
   opacity: 0;
-  transform: translateY(calc(-100% + 4px));
+  transform: translateY(4px);
 }
 
 </style>
