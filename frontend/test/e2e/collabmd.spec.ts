@@ -115,6 +115,15 @@ async function finishAI(page: Page) {
   await expect(page.getByRole('button', { name: '采纳', exact: true })).toBeEnabled();
 }
 
+async function expectInsideViewport(controls: Locator) {
+  await expect(controls).toBeVisible();
+  await expect.poll(() => controls.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    return rect.top >= 0 && rect.left >= 0
+      && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight;
+  })).toBe(true);
+}
+
 function navigation(page: Page) {
   return page.getByRole('navigation', { name: '文档导航' });
 }
@@ -157,6 +166,70 @@ test('a new account can open its guide from My Documents', async ({ people: { ow
   await expect(guide.getByText('私有', { exact: true })).toBeVisible();
   await guide.getByRole('button', { name: '编辑' }).click();
   await expect.poll(() => content(owner)).toContain('## 整理和查找文档');
+});
+
+test('the phone editor uses one pane at a time and preserves edits and document actions', async ({ people: { owner } }) => {
+  const guide = documentCard(owner, welcomeTitle);
+  await expect(guide).toBeVisible();
+  await guide.getByRole('button', { name: '编辑' }).click();
+  await expect(owner).toHaveURL(/\/edit\/\d+$/);
+  await owner.setViewportSize({ width: 320, height: 650 });
+  await owner.reload();
+  const header = owner.locator('.editor-header');
+  const editor = input(owner);
+  const preview = owner.locator('.md-editor-preview-wrapper');
+  const editMode = header.getByRole('button', { name: '编辑', exact: true });
+  const previewMode = header.getByRole('button', { name: '预览', exact: true });
+  const more = header.getByRole('button', { name: '更多' });
+  const heading = '一段很长的文档标题'.repeat(8);
+  const markdown = `# ${heading}\n\n### 跳级标题\n\n手机上写的正文`;
+
+  await expect(editMode).toHaveAttribute('aria-pressed', 'true');
+  await expect(editor).toBeVisible();
+  await expect(preview).toBeHidden();
+  await write(owner, markdown);
+  await saved(owner);
+  const title = header.locator('.editor-header-title');
+  await expect(title).toHaveText(heading);
+  await expect.poll(() => header.evaluate((node) => {
+    const title = node.querySelector('.editor-header-title')!;
+    const status = node.querySelector('.editor-header-status')!.getBoundingClientRect();
+    return title.scrollWidth > title.clientWidth && title.getBoundingClientRect().right <= status.left
+      && status.right <= window.innerWidth && document.documentElement.scrollWidth === window.innerWidth;
+  })).toBe(true);
+  await expectInsideViewport(more);
+
+  await previewMode.click();
+  await expect(previewMode).toHaveAttribute('aria-pressed', 'true');
+  await expect(editor).toBeHidden();
+  await expect(preview.getByText('手机上写的正文')).toBeVisible();
+  await expect.poll(() => preview.evaluate((node) => node.clientWidth > window.innerWidth * 0.95)).toBe(true);
+
+  await more.click();
+  await expectInsideViewport(owner.getByRole('menuitem', { name: '邀请协作' }));
+  const download = owner.waitForEvent('download');
+  await owner.getByRole('menuitem', { name: '导出 Markdown' }).click();
+  expect((await download).suggestedFilename()).toMatch(/^markdown_\d+\.md$/);
+
+  await more.click();
+  await owner.getByRole('menuitem', { name: '质量检查' }).click();
+  const drawer = owner.getByRole('dialog', { name: 'Markdown 质量检查' });
+  await expectInsideViewport(drawer);
+  await drawer.getByRole('button', { name: '定位', exact: true }).first().click();
+  await expect(drawer).toBeHidden();
+  await expect(editMode).toHaveAttribute('aria-pressed', 'true');
+  await expect(editor).toBeVisible();
+  expect(await content(owner)).toBe(markdown);
+
+  await previewMode.click();
+  await owner.setViewportSize({ width: 1100, height: 720 });
+  await expect(more).toBeHidden();
+  await expect(editor).toBeVisible();
+  await expect(preview).toBeVisible();
+  await owner.setViewportSize({ width: 390, height: 700 });
+  await expect(previewMode).toHaveAttribute('aria-pressed', 'true');
+  await expect(editor).toBeHidden();
+  await expect(preview.getByText('手机上写的正文')).toBeVisible();
 });
 
 test('personal folders retain documents through rename, refresh, cancel and delete', async ({ people: { owner } }) => {
@@ -399,15 +472,6 @@ test('a long selection keeps the AI controls inside a narrow viewport', async ({
   await input(owner).press('ControlOrMeta+Home');
   await owner.keyboard.press('ControlOrMeta+Shift+End');
   await expect.poll(() => owner.locator('.cm-scroller').evaluate((node) => node.scrollTop)).toBeGreaterThan(520);
-
-  async function expectInsideViewport(controls: Locator) {
-    await expect(controls).toBeVisible();
-    await expect.poll(() => controls.evaluate((node) => {
-      const rect = node.getBoundingClientRect();
-      return rect.top >= 0 && rect.left >= 0
-        && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight;
-    })).toBe(true);
-  }
 
   await expectInsideViewport(owner.locator('.ai-inline-hint'));
   await owner.getByRole('button', { name: '翻译', exact: true }).click();

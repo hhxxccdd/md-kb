@@ -3,6 +3,7 @@
     <EditorHeader
       :title="title"
       :status="editorStatus"
+      :layout="editorLayout"
       :online-users="onlineUsers"
       :can-invite="canInvite"
       :quality-checking="
@@ -13,12 +14,14 @@
       @back="router.push('/')"
       @export="exportMarkdown"
       @invite="copyInviteLink"
+      @mode="mobileMode = $event"
     ></EditorHeader>
     <div class="editor-container">
       <!-- 在模板中使用组件，用v-model绑定内容 -->
       <AsyncMyEditor
         ref="myMdEditorRef"
         :key="id ?? 'new-document'"
+        :layout="editorLayout"
         @update:title="title = $event"
         @editor-ready="handleEditorReady"
         theme="light"
@@ -28,7 +31,7 @@
     </div>
     <div>
       <AiInlineHint
-        :hint="selectionHint"
+        :hint="editorLayout === 'preview' ? undefined : selectionHint"
         @action="handleSelectionAction"
         @dismiss="dismissSelectionHint"
       ></AiInlineHint>
@@ -41,7 +44,7 @@
       />
 
       <AiReviewPopover
-        :visible="reviewVisible && editorView === reviewView"
+        :visible="editorLayout !== 'preview' && reviewVisible && editorView === reviewView"
         :review="review"
         :status="reviewStatus"
         :error="reviewError"
@@ -68,6 +71,8 @@
 <script setup lang="ts">
 import {
   computed,
+  nextTick,
+  onMounted,
   ref,
   shallowRef,
   onBeforeUnmount,
@@ -93,7 +98,7 @@ import type { EditorView } from "@codemirror/view";
 import { downloadMarkdown } from "../features/documents/utils/downloadMarkdown.ts";
 import EditorLoading from "../features/editor/components/EditorLoading.vue";
 import EditorLoadError from "../features/editor/components/EditorLoadError.vue";
-import type { MarkdownEditorExpose } from "../features/editor/types/editor.ts";
+import type { EditorLayout, EditorMode, MarkdownEditorExpose } from "../features/editor/types/editor.ts";
 import AiInlineHint from "../features/ai/components/AiInlineHint.vue";
 import { useAISelectionHint } from "../features/ai/composables/useAISelectionHint";
 import type { AIActionType, AISelectionHint } from "../features/ai/types/ai.ts";
@@ -124,6 +129,16 @@ const AsyncMyEditor = defineAsyncComponent({
 const authStore = useAuthStore();
 const route = useRoute();
 const router = useRouter();
+const compactViewport = window.matchMedia("(max-width: 767px)");
+const compact = ref(compactViewport.matches);
+const mobileMode = ref<EditorMode>("edit");
+const editorLayout = computed<EditorLayout>(() => compact.value ? mobileMode.value : "split");
+
+function updateEditorLayout(event: MediaQueryListEvent) {
+  compact.value = event.matches;
+}
+
+onMounted(() => compactViewport.addEventListener("change", updateEditorLayout));
 
 //2.当前文档的业务状态
 const id = computed(() => route.params.id as string | undefined);
@@ -262,7 +277,7 @@ function handleEditorContentUpdate(content: string) {
   markQualityCheckStale(content);
 }
 
-function handleLocateQualityIssue(issue: MarkdownQualityIssue) {
+async function handleLocateQualityIssue(issue: MarkdownQualityIssue) {
   const view = editorView.value;
   const location = issue.location;
 
@@ -291,6 +306,13 @@ function handleLocateQualityIssue(issue: MarkdownQualityIssue) {
   );
 
   const to = Math.max(from, Math.min(location.to, currentLine.to));
+
+  if (compact.value) {
+    mobileMode.value = "edit";
+    qualityDrawerVisible.value = false;
+    await nextTick();
+    if (editorView.value !== view) return;
+  }
 
   view.dispatch({
     selection: {
@@ -495,7 +517,14 @@ watch(
   { flush: "post" },
 );
 
+watch(editorLayout, (layout) => {
+  if (layout !== "preview") return;
+  hideSelectionHInt();
+  closeLanguageMenu();
+});
+
 onBeforeUnmount(() => {
+  compactViewport.removeEventListener("change", updateEditorLayout);
   disposeDocumentDraft();
   resetDocumentCollaboration();
 });
@@ -504,12 +533,16 @@ onBeforeUnmount(() => {
 <style scoped>
 .editor {
   height: 100vh;
-  width: 100vw;
+  height: 100dvh;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
 }
 
 .editor-container {
-  height: calc(100% - 50px);
-  width: 100%;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
 }
 </style>

@@ -22,7 +22,7 @@ function editor(doc = '前缀原文后缀') {
   };
   const wrapper = mount(MyMdEditor, { global: { stubs: {
     MdEditorV3: defineComponent({ setup(_, { expose }) {
-      expose({ getEditorView: () => view });
+      expose({ getEditorView: () => view, togglePreview: vi.fn(), togglePreviewOnly: vi.fn() });
       return () => h('div');
     } }),
   } } });
