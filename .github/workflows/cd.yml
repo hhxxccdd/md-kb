@@ -99,15 +99,26 @@ jobs:
           [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9.-]+$ && "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ && "$DEPLOY_PORT" =~ ^[0-9]+$ ]]
           [[ $(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/main --jq .object.sha) == "$VERSION" ]]
           ssh -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" 'set -eu; test "$(uname -m)" = x86_64; command -v docker python3 curl flock gzip tar; test -w /opt/collabmd/incoming; docker compose version'
-          # A few parallel SSH streams help on the high-latency runner-to-server link.
-          # The server only assembles the bundle after every chunk transferred successfully.
+          # Limit simultaneous SSH handshakes and retry an interrupted chunk on its own.
+          # Keep incomplete bundles from different attempts in separate directories.
           split -b 8M -d -a 4 release.tar.gz release.part-
-          ssh -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p /opt/collabmd/incoming/$VERSION.parts"
-          printf '%s\0' release.part-* | xargs -0 -n 1 -P 8 bash -c '
+          export RELEASE_PARTS_DIR="/opt/collabmd/incoming/$VERSION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.parts"
+          ssh -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$RELEASE_PARTS_DIR'"
+          printf '%s\0' release.part-* | xargs -0 -n 1 -P 4 bash -c '
             set -euo pipefail
-            scp -P "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "$1" "$DEPLOY_USER@$DEPLOY_HOST:/opt/collabmd/incoming/$VERSION.parts/"
+            for attempt in 1 2 3 4; do
+              if scp -P "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "$1" "$DEPLOY_USER@$DEPLOY_HOST:$RELEASE_PARTS_DIR/"; then
+                exit 0
+              fi
+              if (( attempt < 4 )); then
+                echo "Upload of $1 failed (attempt $attempt/4); retrying." >&2
+                sleep "$((attempt * 5))"
+              fi
+            done
+            echo "Upload of $1 failed after 4 attempts." >&2
+            exit 1
           ' _
-          ssh -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "set -eu; cat /opt/collabmd/incoming/$VERSION.parts/release.part-* > /opt/collabmd/incoming/$VERSION.tar.gz; mkdir -p /opt/collabmd/releases/$VERSION; tar -xzf /opt/collabmd/incoming/$VERSION.tar.gz -C /opt/collabmd/releases/$VERSION; bash /opt/collabmd/releases/$VERSION/deploy/deploy.sh $VERSION; rm /opt/collabmd/incoming/$VERSION.tar.gz /opt/collabmd/incoming/$VERSION.parts/release.part-*; rmdir /opt/collabmd/incoming/$VERSION.parts"
+          ssh -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "set -eu; cat '$RELEASE_PARTS_DIR'/release.part-* > /opt/collabmd/incoming/$VERSION.tar.gz; mkdir -p /opt/collabmd/releases/$VERSION; tar -xzf /opt/collabmd/incoming/$VERSION.tar.gz -C /opt/collabmd/releases/$VERSION; bash /opt/collabmd/releases/$VERSION/deploy/deploy.sh $VERSION; rm /opt/collabmd/incoming/$VERSION.tar.gz '$RELEASE_PARTS_DIR'/release.part-*; rmdir '$RELEASE_PARTS_DIR'"
       - name: Remove runner SSH key
         if: always()
         run: rm -f ~/.ssh/id_ed25519
