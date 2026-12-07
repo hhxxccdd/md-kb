@@ -1,6 +1,6 @@
 <template>
     <MdEditor ref="editorRef" v-model="editorContent" :toolbars="mybars" :theme="theme" :onUploadImg="handleUploadImg"
-        :preview="true" :emoji="customEmojis" style="height: 100%">
+        :preview="layout === 'split'" :class="`editor-layout--${layout}`" :emoji="customEmojis" style="height: 100%">
         <template #defToolbars>
             <Emoji :emojis="allEmojis">
             </Emoji>
@@ -18,6 +18,7 @@ import type { ToolbarNames } from 'md-editor-v3';
 import 'md-editor-v3/lib/style.css';
 import type { ExposeParam } from 'md-editor-v3';
 import type { EditorView } from '@codemirror/view';
+import type { EditorLayout } from '../types/editor';
 import { Emoji, ExportPDF } from '@vavt/v3-extension'
 import { uploadImage } from '../../documents/api/documents';
 // 只导入 Emoji 组件需要的样式
@@ -43,7 +44,13 @@ const settingContent = ref(false)
 const editorRef = ref<ExposeParam>();
 
 //定义Props，接受父组件传值
-const {theme} = defineProps<{theme?: 'light' | 'dark' }>()
+const { theme, layout = 'split' } = defineProps<{ theme?: 'light' | 'dark'; layout?: EditorLayout }>()
+
+watch([editorRef, () => layout], ([editor, mode]) => {
+    if (!editor) return
+    if (mode === 'preview') editor.togglePreviewOnly(true)
+    else editor.togglePreview(mode === 'split')
+}, { flush: 'post' })
 
 //定义Emit(向父组件传值)
 const emit = defineEmits<{
@@ -202,6 +209,17 @@ watch(editorContent, (newVal) => {
 </script>
 
 <style scoped>
+.editor-layout--edit :deep(.md-editor-toolbar-item) {
+    min-width: 40px;
+    min-height: 44px;
+    justify-content: center;
+}
+
+.editor-layout--preview :deep(.md-editor-toolbar-wrapper),
+.editor-layout--preview :deep(.md-editor-content-wrapper > .md-editor-custom-scrollbar:first-child) {
+    display: none;
+}
+
 /* 限制预览模式下的图片大小 */
 :deep(.md-preview img) {
     max-width: 200px !important;

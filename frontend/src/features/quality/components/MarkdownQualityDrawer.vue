@@ -2,7 +2,7 @@
   <el-drawer
     :model-value="visible"
     title="Markdown 质量检查"
-    size="400px"
+    size="min(400px, 100%)"
     @close="emit('close')"
   >
     <div
@@ -194,6 +194,7 @@ const emit = defineEmits<{
 
 .quality-summary {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 16px;
   color: #64748b;

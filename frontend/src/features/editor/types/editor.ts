@@ -1,5 +1,8 @@
 import type { EditorView } from "@codemirror/view";
 
+export type EditorMode = "edit" | "preview";
+export type EditorLayout = EditorMode | "split";
+
 export interface MarkdownEditorExpose {
   getSelectedText(): string | undefined;
 
