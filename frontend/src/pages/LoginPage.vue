@@ -37,10 +37,11 @@
                     <button type="button" class="btn-primary" @click="login">登录</button>
                 </form>
 
-                <form class="form-content" v-show="loginMode === 'verifycode'">
+                <form class="form-content" v-show="loginMode === 'verifycode'" @submit.prevent="emailLogin">
                     <div class="form-item">
                         <label class="form-label">邮箱</label>
-                        <input type="email" v-model="email" class="form-input" placeholder="请输入邮箱" required />
+                        <input ref="verificationEmail" type="email" v-model.trim="email" :pattern="emailPattern"
+                            maxlength="191" autocomplete="email" class="form-input" placeholder="请输入邮箱" required />
                     </div>
                     <div class="form-item">
                         <label class="form-label">验证码</label>
@@ -52,25 +53,26 @@
                         </div>
                     </div>
 
-                    <button type="button" class="btn-primary" @click="emailLogin">登录</button>
+                    <button type="submit" class="btn-primary">登录</button>
                 </form>
 
             </div>
 
-            <form class="form-content" v-show="mode === 'register'">
+            <form class="form-content" v-show="mode === 'register'" @submit.prevent="register">
                 <div class="form-item">
                     <label class="form-label">用户名</label>
                     <input type="text" class="form-input" v-model="username" placeholder="请设置用户名" required />
                 </div>
                 <div class="form-item">
                     <label class="form-label">邮箱</label>
-                    <input type="email" class="form-input" v-model="email" placeholder="请输入邮箱" required />
+                    <input type="email" v-model.trim="email" :pattern="emailPattern" maxlength="191"
+                        autocomplete="email" class="form-input" placeholder="请输入邮箱" required />
                 </div>
                 <div class="form-item">
                     <label class="form-label">密码</label>
                     <input type="password" autocomplete="new-password" class="form-input" v-model="password" placeholder="请设置密码" required />
                 </div>
-                <button type="button" class="btn-primary" @click="register">注册</button>
+                <button type="submit" class="btn-primary">注册</button>
             </form>
         </div>
     </div>
@@ -91,9 +93,11 @@ const username = ref<string>('')
 const password = ref<string>('')
 const email = ref<string>('')
 const code = ref<string>('')
+const verificationEmail = ref<HTMLInputElement>()
+const emailPattern = '[^@]+@[^@]+\\.[^@]+'
 
 const getCode = async () => {
-    if (countdown.value > 0) return
+    if (countdown.value > 0 || !verificationEmail.value?.reportValidity()) return
 
     try {
         const res = await sendEmailCode({ email: email.value })

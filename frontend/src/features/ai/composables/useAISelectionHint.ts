@@ -1,9 +1,32 @@
 import type { EditorView } from "@codemirror/view";
 import { onScopeDispose, type Ref, ref, watch } from "vue";
-import type { AISelectionHint } from "../types/ai";
+import type { AIOverlayAnchor, AISelectionHint } from "../types/ai";
 
 const MIN_SELECTION_LENGTH = 20;
 const SELECTION_DELAY = 400;
+
+function visibleSelectionAnchor(view: EditorView): AIOverlayAnchor | undefined {
+  const selection = view.state.selection.main;
+  if (selection.empty) return;
+  const editor = view.scrollDOM.getBoundingClientRect();
+  const top = Math.max(0, editor.top);
+  const bottom = Math.min(window.innerHeight, editor.bottom);
+  if (top >= bottom) return;
+
+  for (const position of [selection.head, selection.anchor]) {
+    const coords = view.coordsAtPos(position, position === selection.to ? -1 : 1);
+    if (coords && coords.bottom >= top && coords.top <= bottom) {
+      return { top: Math.max(top, coords.top), bottom: Math.min(bottom, coords.bottom), left: coords.left };
+    }
+  }
+
+  // A long selection can span the viewport while both endpoints are virtualized.
+  const first = view.lineBlockAtHeight(top - view.documentTop);
+  const last = view.lineBlockAtHeight(bottom - 1 - view.documentTop);
+  if (selection.to <= first.from || selection.from >= last.to) return;
+  const edge = selection.head > selection.anchor ? bottom : top;
+  return { top: edge, bottom: edge, left: editor.left + 8 };
+}
 
 export function useAISelectionHint(editorView: Ref<EditorView | undefined>) {
   const hint = ref<AISelectionHint>();
@@ -94,18 +117,17 @@ export function useAISelectionHint(editorView: Ref<EditorView | undefined>) {
         return;
       }
 
-      const coords = currentView.coordsAtPos(currentSelection.from);
-
-      if (!coords) return;
+      const position = visibleSelectionAnchor(currentView);
+      if (!position) {
+        hide();
+        return;
+      }
 
       hint.value = {
         text,
         from: currentSelection.from,
         to: currentSelection.to,
-        position: {
-          top: Math.max(8, coords.top - 8),
-          left: coords.left,
-        },
+        position,
       };
     }, SELECTION_DELAY);
   }
@@ -130,6 +152,20 @@ export function useAISelectionHint(editorView: Ref<EditorView | undefined>) {
     hide();
   }
 
+  function handleEditorScroll() {
+    const current = hint.value;
+    const view = attachedView;
+    if (!current || !view) return;
+    const selection = view.state.selection.main;
+    if (selection.from !== current.from || selection.to !== current.to) {
+      hide();
+      return;
+    }
+    const position = visibleSelectionAnchor(view);
+    if (position) hint.value = { ...current, position };
+    else hide();
+  }
+
   function attach(view: EditorView) {
     attachedView = view;
 
@@ -138,6 +174,7 @@ export function useAISelectionHint(editorView: Ref<EditorView | undefined>) {
     view.dom.addEventListener("keyup", handleKeyUp);
     view.dom.addEventListener("input", handleInput);
     view.dom.addEventListener("blur", handleBlur);
+    view.scrollDOM.addEventListener("scroll", handleEditorScroll, { passive: true });
   }
 
   function detach(view: EditorView) {
@@ -146,6 +183,7 @@ export function useAISelectionHint(editorView: Ref<EditorView | undefined>) {
     view.dom.removeEventListener("keyup", handleKeyUp);
     view.dom.removeEventListener("input", handleInput);
     view.dom.removeEventListener("blur", handleBlur);
+    view.scrollDOM.removeEventListener("scroll", handleEditorScroll);
 
     if (attachedView === view) {
       attachedView = undefined;
@@ -158,6 +196,7 @@ export function useAISelectionHint(editorView: Ref<EditorView | undefined>) {
     }
 
     hide()
+    dismissedSelectionKey = undefined
 
     if(nextView){
         attach(nextView)

@@ -3,6 +3,7 @@
     <Transition name="ai-review">
       <section
         v-if="visible && review"
+        ref="overlay"
         class="ai-review-toolbar"
         :style="positionStyle"
         @mousedown.prevent
@@ -54,7 +55,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useAIOverlayPosition } from '../composables/useAIOverlayPosition'
 import type {
   AIActionError,
   AIActionStatus,
@@ -82,30 +84,20 @@ const title = computed(() => {
   return 'AI 润色'
 })
 
-const positionStyle = computed(() => {
-  if (!props.review) return {}
-
-  const width = 360
-  const left = Math.max(
-    8,
-    Math.min(props.review.position.left, window.innerWidth - width - 8),
-  )
-
-  return {
-    top: `${Math.max(8, props.review.position.top + 20)}px`,
-    left: `${left}px`,
-  }
-})
+const overlay = ref<HTMLElement | null>(null)
+const positionStyle = useAIOverlayPosition(overlay, () => props.review?.position, 'below')
 </script>
 
 <style scoped>
 .ai-review-toolbar {
   position: fixed;
+  width: max-content;
   z-index: 1001;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  max-width: calc(100vw - 16px);
+  overflow: auto;
   padding: 8px 10px;
   border: 1px solid #dbeafe;
   border-radius: 8px;

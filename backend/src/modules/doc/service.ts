@@ -29,35 +29,32 @@ type UpdateDocumentParams = {
   content?: string | null;
 };
 
-export const createDocument = async ({
-  userId,
-  title,
-  content,
-}: CreateDocumentParams) => {
-  return prisma.$transaction(async (tx) => {
-    const doc = await tx.document.create({
-      select: documentFields,
-      data: {
-        title,
-        content,
-        owner_user_id: userId,
-        last_edited_by: userId,
-        is_shared: false,
-        is_deleted: false,
-        version: 1,
-      },
-    });
-
-    await tx.documentCollaborator.create({
-      data: {
-        document_id: doc.id,
-        user_id: userId,
-      },
-    });
-
-    return doc;
+export async function createDocumentInTransaction(
+  tx: Prisma.TransactionClient,
+  { userId, title, content }: CreateDocumentParams,
+) {
+  const doc = await tx.document.create({
+    select: documentFields,
+    data: {
+      title,
+      content,
+      owner_user_id: userId,
+      last_edited_by: userId,
+      is_shared: false,
+      is_deleted: false,
+      version: 1,
+    },
   });
-};
+
+  await tx.documentCollaborator.create({
+    data: { document_id: doc.id, user_id: userId },
+  });
+
+  return doc;
+}
+
+export const createDocument = (params: CreateDocumentParams) =>
+  prisma.$transaction((tx) => createDocumentInTransaction(tx, params));
 
 export const getPrivateDocumentsByUserId = async (userId: number) => {
   return prisma.document.findMany({
