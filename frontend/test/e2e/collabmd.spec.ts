@@ -296,7 +296,8 @@ test('editor uploads every selected image, displays it and preserves URLs after 
   ]);
   await expect.poll(async () => (await content(owner)).match(/\/uploads\//g)?.length).toBe(2);
   const markdown = await content(owner);
-  const images = owner.locator('.md-editor-preview img');
+  // The PDF export modal can mount a separate, hidden copy of the Markdown preview.
+  const images = owner.locator('.md-editor-preview-wrapper .md-editor-preview img');
   await expect(images).toHaveCount(2);
   await expect.poll(() => images.evaluateAll((elements) => elements.every((element) => (element as HTMLImageElement).naturalWidth > 0))).toBe(true);
   await saved(owner);
