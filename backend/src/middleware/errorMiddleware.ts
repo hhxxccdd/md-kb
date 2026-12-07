@@ -18,6 +18,10 @@ export const globalErrorHandler = (
     statusCode = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
     code = ApiCode.InvalidParams;
     message = err.code === 'LIMIT_FILE_SIZE' ? '图片大小不能超过 5 MB' : '图片上传参数不正确';
+  } else if (err instanceof SyntaxError && 'type' in err && err.type === 'entity.parse.failed') {
+    statusCode = 400;
+    code = ApiCode.InvalidParams;
+    message = '请求体须为有效的 JSON';
   } else if ('errorCode' in err) {
     const appErr = err as AppError;
     statusCode = appErr.statusCode;

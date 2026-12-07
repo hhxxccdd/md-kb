@@ -26,7 +26,7 @@ export const getPrivateDocuments = (): Promise<ApiResponse<DocumentItem[]>> => {
 
 // 获取协作文档
 export const getSharedDocuments = (): Promise<ApiResponse<SharedDocumentItem[]>> => {
-  return request.get("/doc/getOPByUserId");
+  return request.get("/doc/getOPByUserId", { showErrorMessage: false });
 };
 
 //搜索文档

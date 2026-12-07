@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import path from 'path';
 import docrouter from './modules/doc/controller';
+import folderRouter from './modules/folder/controller';
 import aiRouter from './modules/ai/controller';
 import uploadRouter from './modules/doc/upload'
 import userRouter from './modules/user/controller';
@@ -36,6 +37,7 @@ app.use('/uploads', express.static(uploadsRoot))
 
 
 app.use('/api/doc',docrouter)
+app.use('/api/folders', folderRouter)
 app.use('/api/ai',aiRouter)
 app.use('/api/upload',uploadRouter)
 app.use('/api/user',userRouter)

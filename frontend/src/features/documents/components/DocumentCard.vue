@@ -12,9 +12,10 @@
     </div>
 
     <div class="doc-func">
-      <div class="doc-func-item" @click.stop="edit">编辑</div>
-      <div class="doc-func-item" @click.stop="open" v-show="!doc.is_shared">设为公开</div>
-      <div class="doc-func-item" @click.stop="deleteById" v-show="!doc.is_shared">删除</div>
+      <button type="button" class="doc-func-item" @click.stop="edit">编辑</button>
+      <button v-if="canMove" type="button" class="doc-func-item" @click.stop="emit('move', doc)">移动到</button>
+      <button v-if="!doc.is_shared" type="button" class="doc-func-item" @click.stop="open">设为协作文档</button>
+      <button v-if="!doc.is_shared" type="button" class="doc-func-item" @click.stop="deleteById">删除</button>
     </div>
   </div>
 </template>
@@ -33,10 +34,12 @@ const router = useRouter()
 
 const props = defineProps<{
   doc: DocumentItem
+  canMove: boolean
 }>()
 
 const emit = defineEmits<{
   refresh: []
+  move: [document: DocumentItem]
 }>()
 
 const formatTime = (time: string) => {
@@ -57,7 +60,7 @@ const open = async () => {
   try {
     const result = await shareDocument(props.doc.id)
     if (result.data) {
-      ElMessage.success('已设置为公共文档')
+      ElMessage.success('已设为协作文档')
       emit('refresh')
     }
   } catch {
@@ -88,7 +91,7 @@ onMounted(async () => {
 
 <style scoped>
 .doc {
-  height: 200px;
+  min-height: 200px;
   padding: 20px 24px;
   box-sizing: border-box;
   background: #fff;
@@ -168,21 +171,26 @@ onMounted(async () => {
 }
 
 .doc-func {
-  height: 42px;
+  margin-top: 14px;
+  padding-top: 12px;
   flex-shrink: 0;
   border-top: 1px solid #e5e6eb;
   display: flex;
-  align-items: flex-end;
-  gap: 20px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
 }
 
 .doc-func-item {
-  font-size: 16px;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
   font-weight: 500;
   color: #86909c;
   cursor: pointer;
   transition: color 0.2s, background-color 0.2s;
-  border-bottom: 2px solid transparent;
 }
 
 .doc-func-item:hover {

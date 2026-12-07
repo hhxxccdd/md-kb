@@ -59,6 +59,8 @@ const test = base.extend<{ people: { owner: Page; peer: Page; contexts: BrowserC
       // Only this fixture's rows; no database reset, global truncation or shared accounts.
       const documents = await prisma.document.findMany({ where: { owner_user_id: { in: users } }, select: { id: true } });
       const ids = documents.map((doc: { id: number }) => doc.id);
+      await prisma.documentFolder.deleteMany({ where: { document_id: { in: ids } } });
+      await prisma.folder.deleteMany({ where: { owner_user_id: { in: users } } });
       await prisma.documentInvite.deleteMany({ where: { document_id: { in: ids } } });
       await prisma.documentCollaborator.deleteMany({ where: { document_id: { in: ids } } });
       await prisma.document.deleteMany({ where: { id: { in: ids } } });
@@ -112,12 +114,173 @@ async function finishAI(page: Page) {
   await expect(page.getByRole('button', { name: '采纳', exact: true })).toBeEnabled();
 }
 
+function navigation(page: Page) {
+  return page.getByRole('navigation', { name: '文档导航' });
+}
+
+function documentCard(page: Page, title: string) {
+  return page.getByRole('main').locator('.doc').filter({ has: page.getByText(title, { exact: true }) });
+}
+
+async function addFolder(page: Page, name: string) {
+  await navigation(page).getByRole('button', { name: '新建文件夹' }).click();
+  const dialog = page.getByRole('dialog', { name: '新建文件夹' });
+  await dialog.getByLabel('文件夹名称').fill(name);
+  await dialog.getByRole('button', { name: '创建', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(navigation(page).getByRole('button', { name, exact: true })).toHaveAttribute('aria-current', 'page');
+}
+
+async function fileDocument(page: Page, title: string, folder: string | null) {
+  await documentCard(page, title).getByRole('button', { name: '移动到' }).click();
+  const dialog = page.getByRole('dialog', { name: '移动文档' });
+  await dialog.getByRole('combobox').press('ArrowDown');
+  const name = folder === null ? '移至未分类（不放入文件夹）' : '文件夹 · ' + folder;
+  await page.getByRole('option', { name, exact: true }).click();
+  await dialog.getByRole('button', { name: '确认移动' }).click();
+  await expect(dialog).toBeHidden();
+}
+
 test('login, create, edit, save and reload from the real database', async ({ people: { owner } }) => {
   await create(owner);
   await write(owner, original + '保存后的追加内容。');
   await saved(owner);
   await owner.reload();
   await expect.poll(() => content(owner)).toBe(original + '保存后的追加内容。');
+});
+
+test('personal folders retain documents through rename, refresh, cancel and delete', async ({ people: { owner } }) => {
+  await create(owner);
+  await owner.goto('/admin');
+  await expect(owner.getByRole('heading', { name: '我的全部' })).toBeVisible();
+  await expect(navigation(owner).getByRole('button', { name: '我的私有文档' })).toHaveCount(0);
+  await addFolder(owner, '科研资料');
+  await expect(owner.getByText('此文件夹还没有文档')).toBeVisible();
+
+  await owner.getByRole('button', { name: '重命名', exact: true }).click();
+  const rename = owner.getByRole('dialog', { name: '重命名文件夹' });
+  await rename.getByLabel('文件夹名称').fill('未分类');
+  await rename.getByRole('button', { name: '保存' }).click();
+  await expect(rename).toBeHidden();
+  await expect(owner.getByRole('heading', { name: '未分类', exact: true })).toBeVisible();
+
+  const unfiled = navigation(owner).getByRole('group', { name: '文档视图' })
+    .getByRole('button', { name: '未分类', exact: true });
+  const folder = navigation(owner).getByRole('group', { name: '私人文件夹' })
+    .getByRole('button', { name: '未分类', exact: true });
+  await unfiled.click();
+  await fileDocument(owner, original, '未分类');
+  await expect(owner.getByText('没有未分类的文档')).toBeVisible();
+  await owner.reload();
+  await folder.click();
+  await expect(documentCard(owner, original)).toBeVisible();
+  await fileDocument(owner, original, null);
+  await expect(owner.getByText('此文件夹还没有文档')).toBeVisible();
+  await unfiled.click();
+  await fileDocument(owner, original, '未分类');
+  await folder.click();
+  await expect(documentCard(owner, original)).toBeVisible();
+
+  await owner.getByRole('button', { name: '删除文件夹' }).click();
+  const removal = owner.getByRole('dialog', { name: '删除文件夹' });
+  await expect(removal).toContainText('里面的文档将保留，并移回「未分类」');
+  await removal.getByRole('button', { name: '取消' }).click();
+  await expect(removal).toBeHidden();
+  await expect(documentCard(owner, original)).toBeVisible();
+
+  await owner.getByRole('button', { name: '删除文件夹' }).click();
+  await removal.getByRole('button', { name: '删除文件夹' }).click();
+  await expect(removal).toBeHidden();
+  await expect(folder).toHaveCount(0);
+  await expect(unfiled).toHaveAttribute('aria-current', 'page');
+  await expect(documentCard(owner, original)).toBeVisible();
+});
+
+test('folder retry recovers when the folder was deleted in another tab', async ({ people: { owner } }) => {
+  await addFolder(owner, '临时整理');
+  const otherTab = await owner.context().newPage();
+  await otherTab.goto('/admin');
+  await navigation(otherTab).getByRole('button', { name: '临时整理' }).click();
+  await otherTab.getByRole('button', { name: '删除文件夹' }).click();
+  await otherTab.getByRole('dialog', { name: '删除文件夹' })
+    .getByRole('button', { name: '删除文件夹' }).click();
+  await expect(navigation(otherTab).getByRole('button', { name: '临时整理' })).toHaveCount(0);
+
+  const stale = navigation(owner).getByRole('button', { name: '临时整理' });
+  await navigation(owner).getByRole('button', { name: '我的全部' }).click();
+  await stale.click();
+  let releaseCatalog!: () => void;
+  const catalogCanRespond = new Promise<void>((resolve) => { releaseCatalog = resolve; });
+  await owner.route(api + '/folders', async (route) => {
+    await catalogCanRespond;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await owner.getByRole('main').getByRole('alert').getByRole('button', { name: '重试' }).click();
+    await expect(owner.getByRole('button', { name: '重命名', exact: true })).toBeDisabled();
+    await expect(owner.getByRole('button', { name: '删除文件夹' })).toBeDisabled();
+  } finally {
+    releaseCatalog();
+  }
+  await expect(stale).toHaveCount(0);
+  await expect(navigation(owner).getByRole('button', { name: '未分类', exact: true })).toHaveAttribute('aria-current', 'page');
+});
+
+test('an invited collaborator can keep editing while the owner moves the document and deletes its folder', async ({ people: { owner, peer } }) => {
+  const id = await create(owner);
+  const manager = await owner.context().newPage();
+  await manager.goto('/admin');
+  await addFolder(manager, '所有者的资料');
+  await addFolder(manager, '归档目录');
+  await navigation(manager).getByRole('button', { name: '我的全部', exact: true }).click();
+  await fileDocument(manager, original, '所有者的资料');
+
+  await join(owner, peer, id);
+  await peer.goto('/admin');
+  await expect(documentCard(peer, original)).toHaveCount(0);
+  await expect(navigation(peer).getByRole('button', { name: '所有者的资料' })).toHaveCount(0);
+  await navigation(peer).getByRole('button', { name: '与我协作' }).click();
+  const received = documentCard(peer, original);
+  await expect(received).toBeVisible();
+  await expect(received.getByRole('button', { name: '移动到' })).toHaveCount(0);
+  await received.getByRole('button', { name: '编辑', exact: true }).click();
+  await expect(peer).toHaveURL(new RegExp('/edit/' + id + '$'));
+  await expect.poll(() => content(peer)).toBe(original);
+
+  await navigation(manager).getByRole('button', { name: '所有者的资料' }).click();
+  await expect(documentCard(manager, original).getByText('协作', { exact: true })).toBeVisible();
+  const revised = original + '\n\n这是受邀者的新增段落。';
+  const movement = manager.waitForRequest((request) =>
+    request.method() === 'PUT' && request.url() === api + '/doc/' + id + '/folder');
+  await Promise.all([
+    fileDocument(manager, original, '归档目录'),
+    movement.then(() => write(peer, revised)),
+  ]);
+
+  await expect(manager.getByText('此文件夹还没有文档')).toBeVisible();
+  await navigation(manager).getByRole('button', { name: '归档目录' }).click();
+  await expect(documentCard(manager, original)).toBeVisible();
+  await expect.poll(() => content(owner)).toBe(revised);
+  await expect.poll(async () => (await prisma.document.findUnique({ where: { id } }))?.content).toBe(revised);
+
+  const afterRemoval = revised + '\n\n删除文件夹期间继续写作。';
+  await manager.getByRole('button', { name: '删除文件夹' }).click();
+  const confirmation = manager.getByRole('dialog', { name: '删除文件夹' });
+  const removal = manager.waitForRequest((request) =>
+    request.method() === 'DELETE' && request.url().startsWith(api + '/folders/'));
+  await Promise.all([
+    confirmation.getByRole('button', { name: '删除文件夹' }).click(),
+    removal.then(() => write(peer, afterRemoval)),
+  ]);
+  await expect(navigation(manager).getByRole('button', { name: '未分类', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(documentCard(manager, original)).toBeVisible();
+  await expect.poll(() => content(owner)).toBe(afterRemoval);
+  await expect.poll(async () => (await prisma.document.findUnique({ where: { id } }))?.content).toBe(afterRemoval);
+
+  await peer.goto('/admin');
+  await navigation(peer).getByRole('button', { name: '与我协作' }).click();
+  await received.getByRole('button', { name: '编辑', exact: true }).click();
+  await expect.poll(() => content(peer)).toBe(afterRemoval);
 });
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLl8AAAAASUVORK5CYII=', 'base64');
