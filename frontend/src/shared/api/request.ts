@@ -9,6 +9,10 @@ const request = axios.create({
 });
 
 declare module "axios" {
+  export interface AxiosRequestConfig {
+    showErrorMessage?: boolean;
+  }
+
   export interface InternalAxiosRequestConfig {
     _retry?: boolean;
     _skipAuthRefresh?: boolean;
@@ -117,9 +121,9 @@ request.interceptors.response.use(
     if (typeof msg === "string" && msg) {
       // 页面捕获同一个错误时，也应读取到后端的具体原因。
       error.message = msg;
-      ElMessage.error(msg);
-    } else {
-      ElMessage.error("请求失败，请稍后重试");
+    }
+    if (originalRequest?.showErrorMessage !== false) {
+      ElMessage.error(typeof msg === "string" && msg ? msg : "请求失败，请稍后重试");
     }
 
     return Promise.reject(error);

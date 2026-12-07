@@ -3,7 +3,7 @@ import prisma from "../../utils/prisma";
 import { throwBusinessError } from "../../utils/throwError";
 import crypto from "crypto";
 
-const documentFields = {
+export const documentFields = {
   id: true,
   title: true,
   content: true,
@@ -84,9 +84,7 @@ export const getSharedDocumentsByUserId = async (userId: number) => {
         },
       },
     },
-    orderBy: {
-      updated_at: "desc",
-    },
+    orderBy: [{ updated_at: "desc" }, { id: "desc" }],
     select: {
       ...documentFields,
       owner: {

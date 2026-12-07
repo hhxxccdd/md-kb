@@ -38,6 +38,7 @@ model User {
   edited_documents Document[]             @relation("DocumentLastEditor") // 该用户最后编辑过的文档
   collaborations   DocumentCollaborator[]                                  // 该用户参与协作的文档关系
   sent_invites     DocumentInvite[]       @relation("InviteSender")        // 该用户发出的文档邀请
+  folders          Folder[]
 }
 
 // 文档表
@@ -59,9 +60,33 @@ model Document {
   last_editor   User?                  @relation("DocumentLastEditor", fields: [last_edited_by], references: [id]) // 最后编辑者
   collaborators DocumentCollaborator[] // 文档协作者列表
   invites       DocumentInvite[]       // 文档邀请记录
+  filing        DocumentFolder?
 
   @@index([owner_user_id, updated_at])  // 加速查询某个用户创建的文档
   @@index([is_deleted, updated_at])     // 加速查询未删除文档列表
+}
+
+model Folder {
+  id            Int      @id @default(autoincrement())
+  owner_user_id Int
+  name          String   @db.VarChar(50)
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+
+  owner     User             @relation(fields: [owner_user_id], references: [id], onDelete: Restrict)
+  documents DocumentFolder[]
+
+  @@unique([owner_user_id, name])
+}
+
+model DocumentFolder {
+  document_id Int @id
+  folder_id   Int
+
+  document Document @relation(fields: [document_id], references: [id], onDelete: Restrict)
+  folder   Folder   @relation(fields: [folder_id], references: [id], onDelete: Restrict)
+
+  @@index([folder_id])
 }
 
 // 文档协作者表

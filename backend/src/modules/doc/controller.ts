@@ -2,7 +2,9 @@ import express from "express";
 import { success } from "../../utils/response";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { throwBusinessError } from "../../utils/throwError";
-import { authMiddleware } from "../user/middleware";
+import { authMiddleware, getCurrentUserId } from "../user/middleware";
+import { listOwnedDocuments, moveOwnedDocument } from "../folder/service";
+import { readFolderTarget, readResourceId, readUnfiledFilter, requireNoQuery } from "../folder/validation";
 import {
   createDocument,
   deleteDocument,
@@ -34,13 +36,6 @@ const getParamId = (id: string | string[] | undefined): number => {
     return validateId(id);
   }
   return throwBusinessError("无效的文档 id");
-};
-
-const getCurrentUserId = (userId?: number): number => {
-  if (typeof userId === "number") {
-    return userId;
-  }
-  return throwBusinessError("请先登录", 401);
 };
 
 // 创建文档，并把创建者加入协作者表。
@@ -93,6 +88,19 @@ router.post(
     success(res, docs, "搜索成功");
   }),
 );
+
+router.get("/owned", asyncHandler(async (req, res) => {
+  const userId = getCurrentUserId(req.user?.id);
+  success(res, await listOwnedDocuments(userId, readUnfiledFilter(req.query)));
+}));
+
+router.put("/:id/folder", asyncHandler(async (req, res) => {
+  const userId = getCurrentUserId(req.user?.id);
+  requireNoQuery(req.query);
+  const documentId = readResourceId(req.params.id, "文档");
+  const target = readFolderTarget(req.body);
+  success(res, await moveOwnedDocument(userId, documentId, target), "文档归类已更新");
+}));
 
 // 获取单个文档详情，只有协作者可以访问。
 router.get(
