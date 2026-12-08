@@ -168,6 +168,43 @@ test('a new account can open its guide from My Documents', async ({ people: { ow
   await expect.poll(() => content(owner)).toContain('## 整理和查找文档');
 });
 
+test('the desktop editor shell stays aligned without the editor route stylesheet', async ({ people: { owner } }) => {
+  await create(owner);
+  const header = owner.locator('.editor-header');
+  const preview = owner.locator('.md-editor-preview-wrapper');
+  await expect(preview.getByText(original)).toBeVisible();
+
+  const layoutIsIntact = () => owner.evaluate(() => {
+    const header = document.querySelector('.editor-header')!;
+    const shell = document.querySelector('.editor-page')!;
+    const back = header.querySelector('.editor-header-back')!.getBoundingClientRect();
+    const title = header.querySelector('.editor-header-title')!.getBoundingClientRect();
+    const actions = header.querySelector('.editor-header-right')!.getBoundingClientRect();
+    const source = document.querySelector('.md-editor-input-wrapper')!.getBoundingClientRect();
+    const preview = document.querySelector('.md-editor-preview-wrapper')!.getBoundingClientRect();
+    const center = (rect: DOMRect) => (rect.top + rect.bottom) / 2;
+    return getComputedStyle(header).display === 'flex' && getComputedStyle(shell).display === 'flex'
+      && Math.abs(center(back) - center(title)) <= 2 && Math.abs(center(back) - center(actions)) <= 2
+      && title.right <= actions.left && source.right <= preview.left + 1
+      && Math.abs(source.height - preview.height) <= 1 && preview.height > window.innerHeight * 0.75;
+  });
+  await expect.poll(layoutIsIntact).toBe(true);
+
+  const disabled = await owner.evaluate(() => {
+    const editorStylesheet = Array.from(document.styleSheets).find(
+      (sheet) => /\/assets\/EditorPage-[^/]+\.css$/.test(sheet.href ?? ''),
+    );
+    if (!editorStylesheet) return false;
+    editorStylesheet.disabled = true;
+    return true;
+  });
+  expect(disabled).toBe(true);
+
+  await expect.poll(layoutIsIntact).toBe(true);
+  await expect(header.getByRole('button', { name: '邀请协作' })).toBeVisible();
+  await expect(preview.getByText(original)).toBeVisible();
+});
+
 test('the phone editor uses one pane at a time and preserves edits and document actions', async ({ people: { owner } }) => {
   const guide = documentCard(owner, welcomeTitle);
   await expect(guide).toBeVisible();

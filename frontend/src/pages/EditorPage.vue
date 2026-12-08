@@ -1,5 +1,5 @@
 <template>
-  <div class="editor">
+  <div class="editor-page">
     <EditorHeader
       :title="title"
       :status="editorStatus"
@@ -529,20 +529,3 @@ onBeforeUnmount(() => {
   resetDocumentCollaboration();
 });
 </script>
-
-<style scoped>
-.editor {
-  height: 100vh;
-  height: 100dvh;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.editor-container {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-}
-</style>
