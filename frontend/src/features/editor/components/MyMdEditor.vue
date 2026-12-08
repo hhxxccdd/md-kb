@@ -209,17 +209,6 @@ watch(editorContent, (newVal) => {
 </script>
 
 <style scoped>
-.editor-layout--edit :deep(.md-editor-toolbar-item) {
-    min-width: 40px;
-    min-height: 44px;
-    justify-content: center;
-}
-
-.editor-layout--preview :deep(.md-editor-toolbar-wrapper),
-.editor-layout--preview :deep(.md-editor-content-wrapper > .md-editor-custom-scrollbar:first-child) {
-    display: none;
-}
-
 /* 限制预览模式下的图片大小 */
 :deep(.md-preview img) {
     max-width: 200px !important;
